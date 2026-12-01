@@ -1,0 +1,6 @@
+{
+  "name": "Polyterra",
+  "description": "Fast-paced low-poly 3D turn-based 4X strategy game. Explore square-grid worlds, expand cities, harvest resources with Stars, unlock technologies, and conquer rival tribes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

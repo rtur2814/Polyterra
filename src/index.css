@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    touch-action: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom crisp scrollbars for modals (Tech Tree / Setup) */
+.poly-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.poly-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.2);
+}
+.poly-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 3px;
+}
+.poly-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.65);
+}
+
+/* Compositor-only animations for Match Setup tribe dioramas */
+@keyframes tribe-spin-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes tribe-bob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes tribe-sway {
+  0%, 100% { transform: rotate(-2.5deg); }
+  50% { transform: rotate(2.5deg); }
+}
+
+@keyframes tribe-snow {
+  0% { transform: translate(0px, -12px); opacity: 0; }
+  20% { opacity: 0.95; }
+  85% { opacity: 0.9; }
+  100% { transform: translate(-14px, 95px); opacity: 0; }
+}
+
+@keyframes tribe-petal {
+  0% { transform: translate(0px, -10px) rotate(0deg); opacity: 0; }
+  18% { opacity: 0.95; }
+  85% { opacity: 0.85; }
+  100% { transform: translate(34px, 92px) rotate(140deg); opacity: 0; }
+}
+
+@keyframes tribe-gallop {
+  0% { transform: translateX(-28px) translateY(0px); opacity: 0; }
+  15% { opacity: 1; }
+  50% { transform: translateX(48px) translateY(-3px); opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateX(130px) translateY(0px); opacity: 0; }
+}
+
+@keyframes tribe-wave {
+  0%, 100% { transform: translateX(0px); }
+  50% { transform: translateX(10px); }
+}
+
+@keyframes tribe-fish-leap {
+  0%, 70%, 100% { transform: translate(0px, 8px) rotate(-18deg); opacity: 0; }
+  82% { transform: translate(6px, -10px) rotate(8deg); opacity: 1; }
+  94% { transform: translate(14px, 6px) rotate(32deg); opacity: 0; }
+}
+
+@keyframes tribe-spark {
+  0% { transform: translateY(0px) scale(1); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateY(-46px) scale(0.4); opacity: 0; }
+}
+
+@keyframes tribe-glint {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+.anim-spin-slow {
+  animation: tribe-spin-slow 18s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.anim-bob {
+  animation: tribe-bob 3.2s ease-in-out infinite;
+}
+.anim-sway {
+  animation: tribe-sway 3.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+.anim-snow {
+  animation: tribe-snow 4.2s linear infinite;
+}
+.anim-petal {
+  animation: tribe-petal 4.8s ease-in-out infinite;
+}
+.anim-gallop {
+  animation: tribe-gallop 5.4s linear infinite;
+}
+.anim-wave {
+  animation: tribe-wave 3.4s ease-in-out infinite;
+}
+.anim-fish {
+  animation: tribe-fish-leap 4.4s ease-in-out infinite;
+}
+.anim-spark {
+  animation: tribe-spark 2.8s ease-out infinite;
+}
+.anim-glint {
+  animation: tribe-glint 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-spin-slow,
+  .anim-bob,
+  .anim-sway,
+  .anim-snow,
+  .anim-petal,
+  .anim-gallop,
+  .anim-wave,
+  .anim-fish,
+  .anim-spark,
+  .anim-glint {
+    animation: none !important;
+  }
+}
