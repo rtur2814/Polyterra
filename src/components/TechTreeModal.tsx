@@ -57,26 +57,24 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
 
   const [selectedTechId, setSelectedTechId] = useState<TechId>(initialSelection);
 
-  // Compute radial bubble positions on a unified 800x680 coordinate plane
-  // 6 evenly spaced branches radiating outward from center (400, 340)
+  // Compute radial bubble positions on a spacious 880x760 coordinate plane
+  // so no labels clip and no star-cost pills overlap neighboring bubbles
   const nodes: BubbleNode[] = useMemo(() => {
-    const cx = 400;
-    const cy = 340;
+    const cx = 440;
+    const cy = 380;
     const radii: Record<1 | 2 | 3, number> = {
-      1: 112,
-      2: 205,
-      3: 292,
+      1: 126,
+      2: 228,
+      3: 322,
     };
     const result: BubbleNode[] = [];
     for (const tech of TECH_LIST) {
       // Angle per branch (start top-left at -120 deg, 60 deg apart)
       const baseAngle = (-120 + tech.branch * 60) * (Math.PI / 180);
-      // Slight gentle organic offset on tier 3 for lush tree silhouette
-      const angle = baseAngle + (tech.tier === 3 ? 0.04 : 0);
+      const angle = baseAngle + (tech.tier === 3 ? 0.035 : 0);
       const r = radii[tech.tier];
-      // Slight horizontal stretch so 6 branches fit 16:9 screens effortlessly
       const x = cx + Math.cos(angle) * r * 1.18;
-      const y = cy + Math.sin(angle) * r * 0.94;
+      const y = cy + Math.sin(angle) * r * 0.96;
       result.push({
         techId: tech.id,
         branch: tech.branch,
@@ -163,40 +161,40 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
       {/* Main Content: One Unified Radial Bubble Tree + Warm Selected Tech Card */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-4 overflow-hidden px-4 pb-4 lg:flex-row lg:px-8">
         {/* Unified Radial Bubble Tree Canvas */}
-        <div className="relative flex h-full max-h-[640px] w-full max-w-[820px] flex-1 items-center justify-center">
-          <div className="relative aspect-[800/680] max-h-full w-full max-w-[780px]">
+        <div className="relative flex h-full max-h-[670px] w-full max-w-[860px] flex-1 items-center justify-center">
+          <div className="relative aspect-[880/760] max-h-full w-full max-w-[820px]">
             {/* Branch Lines & Concentric Orbit Rings SVG */}
             <svg
-              viewBox="0 0 800 680"
+              viewBox="0 0 880 760"
               className="pointer-events-none absolute inset-0 h-full w-full"
               aria-hidden="true"
             >
               {/* Soft subtle sunlit orbit guides */}
               <ellipse
-                cx="400"
-                cy="340"
-                rx="132"
-                ry="105"
+                cx="440"
+                cy="380"
+                rx="148"
+                ry="121"
                 fill="none"
                 stroke="rgba(255,255,255,0.22)"
                 strokeWidth="2"
                 strokeDasharray="6 6"
               />
               <ellipse
-                cx="400"
-                cy="340"
-                rx="242"
-                ry="193"
+                cx="440"
+                cy="380"
+                rx="269"
+                ry="219"
                 fill="none"
                 stroke="rgba(255,255,255,0.18)"
                 strokeWidth="2"
                 strokeDasharray="6 6"
               />
               <ellipse
-                cx="400"
-                cy="340"
-                rx="344"
-                ry="274"
+                cx="440"
+                cy="380"
+                rx="380"
+                ry="309"
                 fill="none"
                 stroke="rgba(255,255,255,0.14)"
                 strokeWidth="2"
@@ -208,7 +206,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                 const tech = TECHS[node.techId];
                 const parentPos = tech.prereq
                   ? nodeMap.get(tech.prereq)
-                  : { x: 400, y: 340 };
+                  : { x: 440, y: 380 };
                 if (!parentPos) return null;
 
                 const owned = hasTech(tribe, node.techId);
@@ -272,8 +270,8 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
               const isSelected = selectedTechId === node.techId;
               const bColor = BRANCH_COLORS[node.branch];
 
-              const leftPct = `${(node.x / 800) * 100}%`;
-              const topPct = `${(node.y / 680) * 100}%`;
+              const leftPct = `${(node.x / 880) * 100}%`;
+              const topPct = `${(node.y / 760) * 100}%`;
 
               return (
                 <button
@@ -296,7 +294,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                         ? '#FFFFFF'
                         : 'rgba(241, 245, 249, 0.78)',
                   }}
-                  className={`group absolute z-20 flex h-[70px] w-[70px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-[3px] shadow-lg transition-transform duration-150 hover:z-30 hover:scale-110 focus-visible:outline-none md:h-[82px] md:w-[82px] ${
+                  className={`group absolute z-20 flex h-[74px] w-[74px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-[3px] px-1 shadow-lg transition-transform duration-150 hover:z-30 hover:scale-110 focus-visible:outline-none md:h-[86px] md:w-[86px] ${
                     isSelected
                       ? 'z-30 scale-110 ring-4 ring-amber-300/65 shadow-2xl'
                       : !prereqMet && !owned
@@ -307,11 +305,11 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                 >
                   <TechBubbleIcon
                     techId={node.techId}
-                    className={`h-7 w-7 md:h-8 md:w-8 ${
+                    className={`h-6 w-6 md:h-7 md:w-7 ${
                       !prereqMet && !owned ? 'opacity-60' : ''
                     }`}
                   />
-                  <span className="max-w-[72px] truncate text-[8.5px] font-extrabold tracking-tight leading-tight text-slate-900 md:text-[9.5px]">
+                  <span className="mt-0.5 text-center text-[8px] font-extrabold tracking-tight leading-[1.05] text-slate-900 md:text-[9px]">
                     {tech.name}
                   </span>
 

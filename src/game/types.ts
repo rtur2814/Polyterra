@@ -2,7 +2,7 @@ export type MapSize = 11 | 14 | 18 | 30 | 50 | 90;
 
 export type MapType = 'continents' | 'archipelago' | 'drylands';
 
-export type GameMode = 'domination' | 'endless';
+export type GameMode = 'domination' | 'glory' | 'endless';
 
 export type AIDifficulty = 'easy' | 'normal' | 'hard';
 
@@ -49,6 +49,7 @@ export type ImprovementType =
   | 'sawmill'
   | 'forge'
   | 'market'
+  | 'ruins'
   | LandmarkId;
 
 export type TechId =
@@ -87,6 +88,8 @@ export interface TribeDefinition {
   id: TribeId;
   name: string;
   tagline: string;
+  passiveName: string;
+  passiveDesc: string;
   startingTech: TechId;
   accentHex: string;
   accentDarkHex: string;
@@ -172,6 +175,7 @@ export interface Unit {
   isVeteran: boolean;
   hasMoved: boolean;
   hasAttacked: boolean;
+  hasEscaped?: boolean;
   carriedType?: UnitType; // original land unit type while embarked
 }
 
@@ -225,7 +229,7 @@ export interface MatchConfig {
 
 export interface VisualEvent {
   id: number;
-  kind: 'move' | 'attack' | 'harvest' | 'levelup' | 'capture' | 'giant' | 'heal';
+  kind: 'move' | 'attack' | 'harvest' | 'levelup' | 'capture' | 'giant' | 'heal' | 'ruins';
   fromX: number;
   fromY: number;
   toX: number;
@@ -258,6 +262,7 @@ export interface GameState {
   defeatState: boolean;
   nextEntityId: number;
   lastEvents: VisualEvent[];
+  scoreHistory?: Record<string, number[]>;
 }
 
 export interface CombatForecast {

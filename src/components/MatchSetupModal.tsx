@@ -10,6 +10,7 @@ import {
   Shield,
   Sparkles,
   Swords,
+  Trophy,
 } from 'lucide-react';
 import { MAP_SIZE_PRESETS, TECHS, TRIBE_LIST, TRIBES } from '../game/data';
 import {
@@ -95,8 +96,8 @@ export const MatchSetupModal: React.FC<MatchSetupModalProps> = ({
     const preset = MAP_SIZE_PRESETS[idx];
     if (!preset) return;
     setMapSize(preset.size);
-    if (opponentCount > preset.recommendedAI + 2) {
-      setOpponentCount(preset.recommendedAI);
+    if (opponentCount > preset.maxAI) {
+      setOpponentCount(preset.maxAI);
     }
   };
 
@@ -164,8 +165,12 @@ export const MatchSetupModal: React.FC<MatchSetupModalProps> = ({
               <h3 className="font-display text-base font-bold text-white drop-shadow-[0_1px_4px_rgba(15,23,42,0.75)]">
                 1. Pick Your Tribe
               </h3>
-              <span className="text-xs font-medium text-white/90 drop-shadow-[0_1px_3px_rgba(15,23,42,0.8)]">
-                {selectedTribeDef.name} selected · Starts with {selectedStartTech.name}
+              <span className="text-xs font-medium text-white/95 drop-shadow-[0_1px_3px_rgba(15,23,42,0.85)]">
+                {selectedTribeDef.name} · {selectedStartTech.name} ·{' '}
+                <strong className="text-amber-300">
+                  {selectedTribeDef.passiveName}:
+                </strong>{' '}
+                {selectedTribeDef.passiveDesc}
               </span>
             </div>
 
@@ -221,8 +226,14 @@ export const MatchSetupModal: React.FC<MatchSetupModalProps> = ({
                           {startTech.name}
                         </span>
                       </div>
-                      <p className="mt-0.5 line-clamp-1 text-xs font-medium text-slate-100/95">
+                      <p className="mt-0.5 line-clamp-1 text-[11px] font-medium text-slate-200/90">
                         {t.tagline}
+                      </p>
+                      <p className="mt-1 line-clamp-1 text-[11px] font-bold text-emerald-300 drop-shadow">
+                        {t.passiveName}:{' '}
+                        <span className="font-semibold text-white/95">
+                          {t.passiveDesc}
+                        </span>
                       </p>
                     </div>
                   </button>
@@ -281,50 +292,79 @@ export const MatchSetupModal: React.FC<MatchSetupModalProps> = ({
                   <span className="font-display mb-2 block text-sm font-bold text-slate-900">
                     Play Mode
                   </span>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setGameMode('domination')}
-                      className={`flex items-center gap-2.5 rounded-xl border-2 px-3 py-2.5 text-left transition-colors ${
+                      className={`flex flex-col items-start gap-1 rounded-xl border-2 px-2.5 py-2 text-left transition-colors ${
                         gameMode === 'domination'
                           ? 'border-amber-500 bg-amber-50 text-slate-900'
                           : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
                       }`}
                     >
                       <Crown
-                        className={`h-5 w-5 shrink-0 ${
+                        className={`h-4 w-4 shrink-0 ${
                           gameMode === 'domination'
                             ? 'text-amber-600'
                             : 'text-slate-400'
                         }`}
                       />
                       <div>
-                        <div className="text-xs font-bold">Domination</div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs font-bold leading-tight">
+                          Domination
+                        </div>
+                        <div className="text-[10px] text-slate-500">
                           Conquer all
                         </div>
                       </div>
                     </button>
                     <button
                       type="button"
+                      onClick={() => setGameMode('glory')}
+                      className={`flex flex-col items-start gap-1 rounded-xl border-2 px-2.5 py-2 text-left transition-colors ${
+                        gameMode === 'glory'
+                          ? 'border-violet-500 bg-violet-50 text-slate-900'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      <Trophy
+                        className={`h-4 w-4 shrink-0 ${
+                          gameMode === 'glory'
+                            ? 'text-violet-600'
+                            : 'text-slate-400'
+                        }`}
+                      />
+                      <div>
+                        <div className="text-xs font-bold leading-tight">
+                          Glory
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          30-turn score
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setGameMode('endless')}
-                      className={`flex items-center gap-2.5 rounded-xl border-2 px-3 py-2.5 text-left transition-colors ${
+                      className={`flex flex-col items-start gap-1 rounded-xl border-2 px-2.5 py-2 text-left transition-colors ${
                         gameMode === 'endless'
                           ? 'border-teal-500 bg-teal-50 text-slate-900'
                           : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
                       }`}
                     >
                       <InfinityIcon
-                        className={`h-5 w-5 shrink-0 ${
+                        className={`h-4 w-4 shrink-0 ${
                           gameMode === 'endless'
                             ? 'text-teal-600'
                             : 'text-slate-400'
                         }`}
                       />
                       <div>
-                        <div className="text-xs font-bold">Endless</div>
-                        <div className="text-[11px] text-slate-500">
-                          Sandbox play
+                        <div className="text-xs font-bold leading-tight">
+                          Endless
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          Sandbox
                         </div>
                       </div>
                     </button>
@@ -393,26 +433,37 @@ export const MatchSetupModal: React.FC<MatchSetupModalProps> = ({
                       Rival AI Tribes
                     </span>
                     <span className="font-mono-num text-xs font-bold text-slate-700">
-                      {opponentCount} {opponentCount === 1 ? 'Rival' : 'Rivals'}
+                      {opponentCount} {opponentCount === 1 ? 'Rival' : 'Rivals'}{' '}
+                      <span className="font-normal text-slate-400">
+                        (max {activeSizePreset.maxAI})
+                      </span>
                     </span>
                   </div>
                   <div className="grid grid-cols-5 gap-2">
                     {previewRivals.map((rival, idx) => {
                       const countVal = idx + 1;
-                      const included = countVal <= opponentCount;
+                      const disallowed = countVal > activeSizePreset.maxAI;
+                      const included = !disallowed && countVal <= opponentCount;
                       return (
                         <button
                           key={rival.id}
                           type="button"
+                          disabled={disallowed}
                           onClick={() => setOpponentCount(countVal)}
                           className={`flex flex-col items-center gap-1 rounded-xl border-2 py-2 transition-all ${
-                            included
-                              ? 'border-slate-800 bg-slate-900 text-white shadow-sm'
-                              : 'border-slate-200 bg-slate-100 text-slate-400 opacity-55 hover:opacity-85'
+                            disallowed
+                              ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-300 opacity-35 grayscale'
+                              : included
+                                ? 'border-slate-800 bg-slate-900 text-white shadow-sm'
+                                : 'border-slate-200 bg-slate-100 text-slate-400 opacity-55 hover:opacity-85'
                           }`}
-                          title={`Play against ${countVal} AI ${
-                            countVal === 1 ? 'rival' : 'rivals'
-                          }`}
+                          title={
+                            disallowed
+                              ? `Choose a larger map size for ${countVal} rivals`
+                              : `Play against ${countVal} AI ${
+                                  countVal === 1 ? 'rival' : 'rivals'
+                                }`
+                          }
                         >
                           <TribeEmblem tribeId={rival.id} className="h-7 w-7" />
                           <span className="font-mono-num text-[11px] font-bold">
@@ -474,7 +525,11 @@ export const MatchSetupModal: React.FC<MatchSetupModalProps> = ({
               <div className="text-xs text-slate-300">
                 {activeSizePreset.label} ({mapSize}×{mapSize}) {mapType} ·{' '}
                 {opponentCount} AI ({aiDifficulty}) ·{' '}
-                {gameMode === 'domination' ? 'Domination' : 'Endless Sandbox'}
+                {gameMode === 'domination'
+                  ? 'Domination'
+                  : gameMode === 'glory'
+                    ? '30-Turn Glory'
+                    : 'Endless Sandbox'}
               </div>
             </div>
           </div>

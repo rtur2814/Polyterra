@@ -110,7 +110,12 @@ export function generateMatch(config: MatchConfig): GameState {
       remainingTribes[i],
     ];
   }
-  const opponentCount = Math.min(Math.max(1, config.opponentCount), 5);
+  const maxAllowedOpponents =
+    size <= 11 ? 2 : size <= 14 ? 3 : size <= 18 ? 4 : 5;
+  const opponentCount = Math.min(
+    Math.max(1, config.opponentCount),
+    maxAllowedOpponents,
+  );
   const chosenTribeIds: TribeId[] = [
     config.playerTribe,
     ...remainingTribes.slice(0, opponentCount),
@@ -121,7 +126,7 @@ export function generateMatch(config: MatchConfig): GameState {
     config.mapType === 'drylands'
       ? 0.24
       : config.mapType === 'archipelago'
-        ? 0.52
+        ? 0.5
         : 0.41;
 
   const noiseScale =
@@ -147,11 +152,12 @@ export function generateMatch(config: MatchConfig): GameState {
     }
   }
 
-  // Pick well-separated spawn locations for tribes
+  // Pick well-separated spawn locations for tribes with hard non-overlapping Chebyshev guarantee
   const spawns: { x: number; y: number; tribeId: TribeId }[] = [];
   const margin = size <= 11 ? 2 : size <= 18 ? 3 : 4;
+  const hardMinCheb = size <= 11 ? 3 : 4;
   const minSpawnDist = Math.max(
-    4,
+    hardMinCheb,
     Math.floor((size / Math.sqrt(chosenTribeIds.length)) * 0.65),
   );
 
@@ -160,15 +166,28 @@ export function generateMatch(config: MatchConfig): GameState {
     let bestY = margin + rng.int(0, Math.max(1, size - margin * 2 - 1));
     let bestScore = -1e9;
 
-    const attempts = 80;
+    const attempts = 140;
     for (let a = 0; a < attempts; a++) {
       const cx = rng.int(margin, size - 1 - margin);
       const cy = rng.int(margin, size - 1 - margin);
       const h = heightMap[tileIdx(cx, cy, size)];
       let minDist = 9999;
+      let minCheb = 9999;
       for (const s of spawns) {
         const d = Math.hypot(cx - s.x, cy - s.y);
+        const ch = Math.max(Math.abs(cx - s.x), Math.abs(cy - s.y));
         if (d < minDist) minDist = d;
+        if (ch < minCheb) minCheb = ch;
+      }
+      if (spawns.length > 0 && minCheb < hardMinCheb) {
+        // Heavily penalize overlapping capital 3x3 borders
+        const fallbackScore = -1000 + minCheb * 50 + minDist * 5;
+        if (fallbackScore > bestScore) {
+          bestScore = fallbackScore;
+          bestX = cx;
+          bestY = cy;
+        }
+        continue;
       }
       const distBonus = spawns.length === 0 ? 10 : Math.min(minDist, minSpawnDist * 1.5);
       const landBonus = h > landThreshold ? 6 : -4;
@@ -182,8 +201,15 @@ export function generateMatch(config: MatchConfig): GameState {
     spawns.push({ x: bestX, y: bestY, tribeId: chosenTribeIds[t] });
   }
 
-  // Ensure land clusters around every spawn so no capital spawns in deep ocean
+  // Ensure land clusters around every spawn so no capital spawns in deep ocean,
+  // while keeping coastal access for Thalassa and Archipelago capitals!
   for (const s of spawns) {
+    const needsCoast =
+      s.tribeId === 'thalassa' || config.mapType === 'archipelago';
+    // Choose a coast direction pointing toward the map center/water for coastal carving
+    const coastDx = s.x < size / 2 ? 1 : -1;
+    const coastDy = s.y < size / 2 ? 1 : -1;
+
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         const nx = s.x + dx;
@@ -195,7 +221,7 @@ export function generateMatch(config: MatchConfig): GameState {
             heightMap[tileIdx(nx, ny, size)],
             landThreshold + 0.16,
           );
-        } else if (d <= 2.3 && s.tribeId !== 'thalassa' && rng.next() < 0.65) {
+        } else if (d <= 2.3 && !needsCoast && rng.next() < 0.65) {
           heightMap[tileIdx(nx, ny, size)] = Math.max(
             heightMap[tileIdx(nx, ny, size)],
             landThreshold + 0.08,
@@ -203,13 +229,29 @@ export function generateMatch(config: MatchConfig): GameState {
         }
       }
     }
-    // Guarantee coastal shallow water for Thalassa next to capital
-    if (s.tribeId === 'thalassa') {
-      const wx = Math.min(size - 2, s.x + 2);
-      const wy = s.y;
-      heightMap[tileIdx(wx, wy, size)] = landThreshold - 0.08;
-      if (inBounds(wx, wy + 1, size)) {
-        heightMap[tileIdx(wx, wy + 1, size)] = landThreshold - 0.08;
+
+    // Carve coastal shallow water INSIDE the 3x3 ring (and extending outward into the sea)
+    // for Thalassa (2 coastal tiles) and Archipelago spawns (1-2 coastal tiles)
+    if (needsCoast) {
+      const coastOffsets: [number, number][] =
+        s.tribeId === 'thalassa'
+          ? [
+              [coastDx, 0],
+              [coastDx, coastDy],
+              [coastDx * 2, 0],
+              [coastDx * 2, coastDy],
+            ]
+          : [
+              [coastDx, coastDy],
+              [coastDx * 2, coastDy],
+              [coastDx, coastDy * 2],
+            ];
+      for (const [ox, oy] of coastOffsets) {
+        const wx = s.x + ox;
+        const wy = s.y + oy;
+        if (inBounds(wx, wy, size)) {
+          heightMap[tileIdx(wx, wy, size)] = Math.max(0.05, landThreshold - 0.12);
+        }
       }
     }
   }
@@ -261,29 +303,32 @@ export function generateMatch(config: MatchConfig): GameState {
   }
 
   // Convert water adjacent to any land into shallow_water
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const tile = tiles[tileIdx(x, y, size)];
-      if (tile.terrain !== 'deep_water') continue;
-      let touchesLand = false;
-      for (let dy = -1; dy <= 1 && !touchesLand; dy++) {
-        for (let dx = -1; dx <= 1 && !touchesLand; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          const nx = x + dx;
-          const ny = y + dy;
-          if (inBounds(nx, ny, size)) {
-            const nt = tiles[tileIdx(nx, ny, size)].terrain;
-            if (nt !== 'deep_water' && nt !== 'shallow_water') {
-              touchesLand = true;
+  const refreshShallowWater = () => {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const tile = tiles[tileIdx(x, y, size)];
+        if (tile.terrain !== 'deep_water') continue;
+        let touchesLand = false;
+        for (let dy = -1; dy <= 1 && !touchesLand; dy++) {
+          for (let dx = -1; dx <= 1 && !touchesLand; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            const ny = y + dy;
+            if (inBounds(nx, ny, size)) {
+              const nt = tiles[tileIdx(nx, ny, size)].terrain;
+              if (nt !== 'deep_water' && nt !== 'shallow_water') {
+                touchesLand = true;
+              }
             }
           }
         }
-      }
-      if (touchesLand) {
-        tile.terrain = 'shallow_water';
+        if (touchesLand) {
+          tile.terrain = 'shallow_water';
+        }
       }
     }
-  }
+  };
+  refreshShallowWater();
 
   // Populate natural resources across the world
   for (let i = 0; i < totalTiles; i++) {
@@ -311,10 +356,14 @@ export function generateMatch(config: MatchConfig): GameState {
 
   const targetVillages = Math.min(
     Math.floor(totalTiles / 26),
-    size >= 90 ? 110 : size >= 50 ? 52 : size >= 30 ? 24 : size >= 18 ? 12 : 7,
+    size >= 90 ? 110 : size >= 50 ? 52 : size >= 30 ? 24 : size >= 18 ? 12 : size >= 14 ? 7 : 4,
+  );
+  const minGuaranteedVillages = Math.max(
+    size <= 11 ? 2 : 3,
+    Math.floor(targetVillages * 0.5),
   );
 
-  for (let v = 0; v < targetVillages * 6 && settlementCoords.length - spawns.length < targetVillages; v++) {
+  for (let v = 0; v < targetVillages * 8 && settlementCoords.length - spawns.length < targetVillages; v++) {
     const vx = rng.int(1, size - 2);
     const vy = rng.int(1, size - 2);
     const tile = tiles[tileIdx(vx, vy, size)];
@@ -331,6 +380,80 @@ export function generateMatch(config: MatchConfig): GameState {
     tile.resource = 'none';
     tile.improvement = 'village';
     settlementCoords.push({ x: vx, y: vy });
+  }
+
+  // On water-heavy Archipelago maps, raise small neutral village islands if too few villages spawned
+  if (settlementCoords.length - spawns.length < minGuaranteedVillages) {
+    let raisedAny = false;
+    for (let attempt = 0; attempt < 200 && settlementCoords.length - spawns.length < minGuaranteedVillages; attempt++) {
+      const vx = rng.int(1, size - 2);
+      const vy = rng.int(1, size - 2);
+      let tooClose = false;
+      for (const sc of settlementCoords) {
+        if (Math.max(Math.abs(sc.x - vx), Math.abs(sc.y - vy)) < 3) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      const tile = tiles[tileIdx(vx, vy, size)];
+      tile.terrain = 'field';
+      tile.resource = 'none';
+      tile.improvement = 'village';
+      tile.elevation = Math.max(tile.elevation, landThreshold + 0.14);
+      // Add 1-2 surrounding land tiles to form a cute mini-island
+      for (const [ox, oy] of [[1, 0], [0, 1], [-1, 0]]) {
+        const nx = vx + ox;
+        const ny = vy + oy;
+        if (!inBounds(nx, ny, size)) continue;
+        const nt = tiles[tileIdx(nx, ny, size)];
+        if (nt.terrain === 'deep_water' || nt.terrain === 'shallow_water') {
+          if (rng.next() < 0.7) {
+            nt.terrain = rng.next() < 0.35 ? 'forest' : 'field';
+            nt.resource = nt.terrain === 'forest' ? 'game' : rng.next() < 0.45 ? 'fruit' : 'none';
+            nt.elevation = Math.max(nt.elevation, landThreshold + 0.1);
+          }
+        }
+      }
+      settlementCoords.push({ x: vx, y: vy });
+      raisedAny = true;
+    }
+    if (raisedAny) refreshShallowWater();
+  }
+
+  // Scatter Ancient Ruins across wild field/forest tiles (>=2 tiles from capitals/villages)
+  const targetRuins =
+    size >= 90 ? 40 : size >= 50 ? 22 : size >= 30 ? 12 : size >= 18 ? 7 : size >= 14 ? 5 : 3;
+  const ruinCoords: { x: number; y: number }[] = [];
+  for (let rTry = 0; rTry < targetRuins * 18 && ruinCoords.length < targetRuins; rTry++) {
+    const rx = rng.int(1, size - 2);
+    const ry = rng.int(1, size - 2);
+    const rTile = tiles[tileIdx(rx, ry, size)];
+    if (
+      (rTile.terrain !== 'field' && rTile.terrain !== 'forest') ||
+      rTile.improvement !== 'none'
+    ) {
+      continue;
+    }
+    let blocked = false;
+    for (const sc of settlementCoords) {
+      if (Math.max(Math.abs(sc.x - rx), Math.abs(sc.y - ry)) < 2) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) {
+      for (const rc of ruinCoords) {
+        if (Math.max(Math.abs(rc.x - rx), Math.abs(rc.y - ry)) < 3) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (blocked) continue;
+    rTile.resource = 'none';
+    rTile.improvement = 'ruins';
+    ruinCoords.push({ x: rx, y: ry });
   }
 
   // Create Tribes, Capitals, Starting Units, and guarantee helpful starter resources
@@ -389,41 +512,61 @@ export function generateMatch(config: MatchConfig): GameState {
 
     // Guarantee at least 2 harvestable starter resources matching the tribe's starting tech
     let placedStarter = 0;
-    for (const rt of ringTiles) {
-      if (placedStarter >= 2) break;
-      if (rt.improvement !== 'none') continue;
-      if (def.startingTech === 'organization') {
-        rt.terrain = 'field';
-        rt.resource = 'fruit';
-        placedStarter++;
-      } else if (def.startingTech === 'hunting') {
-        rt.terrain = 'forest';
-        rt.resource = 'game';
-        placedStarter++;
-      } else if (def.startingTech === 'fishing') {
-        if (rt.terrain === 'shallow_water' || placedStarter === 1) {
+    if (def.startingTech === 'fishing') {
+      // First seed any existing shallow_water tiles in the 3x3 ring with Fish
+      for (const rt of ringTiles) {
+        if (placedStarter >= 2) break;
+        if (rt.improvement !== 'none') continue;
+        if (rt.terrain === 'shallow_water' || rt.terrain === 'deep_water') {
           rt.terrain = 'shallow_water';
           rt.resource = 'fish';
           placedStarter++;
         }
-      } else if (def.startingTech === 'mining') {
-        rt.terrain = 'mountain';
-        rt.resource = 'ore';
+      }
+      // If fewer than 2 coastal tiles existed, convert edge ring tiles to shallow_water Fish
+      for (const rt of ringTiles) {
+        if (placedStarter >= 2) break;
+        if (rt.improvement !== 'none' || rt.resource === 'fish') continue;
+        rt.terrain = 'shallow_water';
+        rt.resource = 'fish';
         placedStarter++;
-      } else if (def.startingTech === 'climbing') {
-        if (placedStarter === 0) {
-          rt.terrain = 'mountain';
-          rt.resource = 'ore';
-        } else {
+      }
+    } else {
+      // Preserve at least 1 coastal water tile on Archipelago when seeding land resources
+      const preservedWater =
+        config.mapType === 'archipelago'
+          ? ringTiles.find((rt) => rt.terrain === 'shallow_water')
+          : null;
+      for (const rt of ringTiles) {
+        if (placedStarter >= 2) break;
+        if (rt.improvement !== 'none' || rt === preservedWater) continue;
+        if (def.startingTech === 'organization') {
           rt.terrain = 'field';
           rt.resource = 'fruit';
+          placedStarter++;
+        } else if (def.startingTech === 'hunting') {
+          rt.terrain = 'forest';
+          rt.resource = 'game';
+          placedStarter++;
+        } else if (def.startingTech === 'mining') {
+          rt.terrain = 'mountain';
+          rt.resource = 'ore';
+          placedStarter++;
+        } else if (def.startingTech === 'climbing') {
+          if (placedStarter === 0) {
+            rt.terrain = 'mountain';
+            rt.resource = 'ore';
+          } else {
+            rt.terrain = 'field';
+            rt.resource = 'fruit';
+          }
+          placedStarter++;
+        } else {
+          // Riding -> give fruit & open fields for speed
+          rt.terrain = 'field';
+          rt.resource = placedStarter === 0 ? 'fruit' : 'crop';
+          placedStarter++;
         }
-        placedStarter++;
-      } else {
-        // Riding -> give fruit & open fields for speed
-        rt.terrain = 'field';
-        rt.resource = placedStarter === 0 ? 'fruit' : 'crop';
-        placedStarter++;
       }
     }
 
@@ -447,8 +590,13 @@ export function generateMatch(config: MatchConfig): GameState {
     };
     units[unitId] = unit;
 
-    // Reveal initial Fog of War (radius 2 around capital)
-    revealAround(explored, spawn.x, spawn.y, size, 2);
+    // Reveal initial Fog of War (Kuroshima mountain scouts start with wider radius-3 vision!)
+    const startVision = spawn.tribeId === 'kuroshima' ? 3 : 2;
+    revealAround(explored, spawn.x, spawn.y, size, startVision);
+
+    // Non-harvest starter tribes (Aurelian & Kuroshima) receive +1 starting Star for smoother Turn-1 pacing
+    const startStars =
+      spawn.tribeId === 'aurelian' || spawn.tribeId === 'kuroshima' ? 6 : 5;
 
     tribes[ownerId] = {
       id: ownerId,
@@ -456,7 +604,7 @@ export function generateMatch(config: MatchConfig): GameState {
       name: def.name,
       isAI: i > 0,
       aiDifficulty: config.aiDifficulty,
-      stars: 5,
+      stars: startStars,
       score: 520,
       unlockedTechs: [def.startingTech],
       explored,
@@ -466,6 +614,11 @@ export function generateMatch(config: MatchConfig): GameState {
       citiesCaptured: 1,
       builtLandmarks: [],
     };
+  }
+
+  const scoreHistory: Record<string, number[]> = {};
+  for (const tid of tribeOrder) {
+    scoreHistory[tid] = [tribes[tid].score];
   }
 
   return {
@@ -488,6 +641,7 @@ export function generateMatch(config: MatchConfig): GameState {
     defeatState: false,
     nextEntityId,
     lastEvents: [],
+    scoreHistory,
   };
 }
 
@@ -539,25 +693,48 @@ export function generateTutorialMatch(): GameState {
         t.improvement === 'village' &&
         Math.hypot(t.x - cap.x, t.y - cap.y) <= 3.5,
     );
-    if (!hasNearbyVillage) {
-      for (const tile of state.tiles) {
-        const d = Math.hypot(tile.x - cap.x, tile.y - cap.y);
-        if (
-          d >= 2.2 &&
-          d <= 3.3 &&
-          tile.ownerCityId === null &&
-          tile.improvement === 'none' &&
-          tile.terrain !== 'deep_water' &&
-          tile.terrain !== 'shallow_water'
-        ) {
-          tile.terrain = 'field';
-          tile.resource = 'none';
-          tile.improvement = 'village';
-          break;
+      if (!hasNearbyVillage) {
+        for (const tile of state.tiles) {
+          const d = Math.hypot(tile.x - cap.x, tile.y - cap.y);
+          if (
+            d >= 2.2 &&
+            d <= 3.3 &&
+            tile.ownerCityId === null &&
+            tile.improvement === 'none' &&
+            tile.terrain !== 'deep_water' &&
+            tile.terrain !== 'shallow_water'
+          ) {
+            tile.terrain = 'field';
+            tile.resource = 'none';
+            tile.improvement = 'village';
+            break;
+          }
+        }
+      }
+
+      // Guarantee at least 1 nearby Ancient Ruin so tutorial players can test expeditions
+      const hasNearbyRuin = state.tiles.some(
+        (t) =>
+          t.improvement === 'ruins' &&
+          Math.hypot(t.x - cap.x, t.y - cap.y) <= 3.8,
+      );
+      if (!hasNearbyRuin) {
+        for (const tile of state.tiles) {
+          const d = Math.hypot(tile.x - cap.x, tile.y - cap.y);
+          if (
+            d >= 2.0 &&
+            d <= 3.6 &&
+            tile.ownerCityId === null &&
+            tile.improvement === 'none' &&
+            (tile.terrain === 'field' || tile.terrain === 'forest')
+          ) {
+            tile.resource = 'none';
+            tile.improvement = 'ruins';
+            break;
+          }
         }
       }
     }
-  }
 
   return state;
 }

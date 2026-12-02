@@ -95,7 +95,7 @@ const STEPS: TutorialStepDef[] = [
     title: 'Unlock New Technologies',
     badge: 'Tech Tree',
     body: 'Spend Stars in the Tech Tree to unlock farms, riding, sailing, and stronger troops. Tech costs scale up with each city you own.',
-    goalText: 'Open the Tech Tree in the top-right bar',
+    goalText: 'Open the Tech Tree in the top bar',
     actionLabel: 'Open Tech Tree',
     actionKind: 'tech',
     icon: <BookOpen className="h-4 w-4 text-indigo-600" />,
@@ -112,7 +112,7 @@ const STEPS: TutorialStepDef[] = [
   {
     title: 'Capture Villages & Conquer',
     badge: 'Exterminate',
-    body: 'March onto neutral villages to found new cities, hover enemies to preview exact zero-RNG combat damage, and capture every rival capital to win!',
+    body: 'March onto neutral villages to found new cities, hover enemies to preview exact zero-RNG combat damage, and capture every rival city to win!',
     goalText: 'You know all the essentials — ready to rule!',
     icon: <Swords className="h-4 w-4 text-rose-600" />,
     isComplete: () => true,

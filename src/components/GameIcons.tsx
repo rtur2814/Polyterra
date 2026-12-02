@@ -379,7 +379,8 @@ export const ActionTileIcon: React.FC<{ actionId: string; className?: string }> 
     build_sawmill: 'mathematics',
     build_forge: 'smithery',
     build_market: 'trade',
-    clear_forest: 'engineering',
+    clear_forest: 'roads',
+    plant_forest: 'engineering',
   };
   const techId = mapToTech[actionId] ?? 'organization';
   return <TechBubbleIcon techId={techId} className={className} />;

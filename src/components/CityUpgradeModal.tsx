@@ -1,4 +1,5 @@
 import React from 'react';
+import { getCityIncome } from '../game/engine';
 import { CityUpgradeRewardId, GameState, PendingCityUpgrade } from '../game/types';
 import { CityRewardIcon } from './GameIcons';
 import { StarIcon } from './TribeEmblem';
@@ -19,8 +20,7 @@ export const CityUpgradeModal: React.FC<CityUpgradeModalProps> = ({
   if (!city) return null;
 
   const tribe = state.tribes[city.ownerId];
-  const newIncome =
-    pending.newLevel + (city.isCapital ? 1 : 0) + (city.hasWorkshop ? 1 : 0);
+  const newIncome = getCityIncome(state, { ...city, level: pending.newLevel });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">

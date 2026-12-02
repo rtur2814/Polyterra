@@ -1,4 +1,4 @@
-import { LANDMARKS, LANDMARK_LIST, TECHS, TRIBES, UNITS } from './data';
+import { LANDMARKS, LANDMARK_LIST, TECHS, TECH_LIST, TRIBES, UNITS } from './data';
 import { inBounds, revealAround, tileIdx } from './mapGen';
 import {
   City,
@@ -24,6 +24,7 @@ const SAVE_SLOT_PREFIX = 'polyterra_save_slot_';
 const SAVE_META_PREFIX = 'polyterra_save_meta_';
 const TUTORIAL_DONE_KEY = 'polyterra_tutorial_done_v1';
 export const MAX_SAVE_SLOTS = 3;
+export const GLORY_TURN_LIMIT = 30;
 
 let eventSeq = 1;
 export function nextVisualEventId(): number {
@@ -57,7 +58,39 @@ export function cloneGameState(state: GameState): GameState {
       options: [...p.options],
     })),
     lastEvents: [],
+    scoreHistory: state.scoreHistory
+      ? Object.fromEntries(
+          Object.entries(state.scoreHistory).map(([k, arr]) => [k, [...arr]]),
+        )
+      : undefined,
   };
+}
+
+/** Unique tribe unit training cost (Aurelian Desert Lancers: Riders & Knights cost -1★) */
+export function getUnitTrainCost(tribe: TribeState, unitType: UnitType): number {
+  const base = UNITS[unitType].cost;
+  if (
+    tribe.tribeId === 'aurelian' &&
+    (unitType === 'rider' || unitType === 'knight')
+  ) {
+    return Math.max(1, base - 1);
+  }
+  return base;
+}
+
+/** Effective attack range (Kuroshima Peak Watch: +1 range from Mountains) */
+export function getUnitEffectiveRange(state: GameState, unit: Unit): number {
+  const def = UNITS[unit.type];
+  const tribe = state.tribes[unit.ownerId];
+  const tile = state.tiles[unit.tileIndex];
+  if (
+    tribe?.tribeId === 'kuroshima' &&
+    tile?.terrain === 'mountain' &&
+    !def.isNaval
+  ) {
+    return def.range + 1;
+  }
+  return def.range;
 }
 
 export function hasTech(tribe: TribeState, techId: TechId): boolean {
@@ -132,9 +165,16 @@ export function getCityIncome(state: GameState, city: City): number {
   if (city.isCapital) income += 1;
   if (city.hasWorkshop) income += 1;
 
-  // Markets inside this city's borders generate +2 stars per adjacent Port or City
+  const ownerTribe = state.tribes[city.ownerId];
+
+  // Markets, Solari Farms (+1★), and Ferro Forges (+2★) inside this city's borders
   for (const tile of state.tiles) {
-    if (tile.ownerCityId === city.id && tile.improvement === 'market') {
+    if (tile.ownerCityId !== city.id) continue;
+    if (ownerTribe?.tribeId === 'solari' && tile.improvement === 'farm') {
+      income += 1;
+    } else if (ownerTribe?.tribeId === 'ferro' && tile.improvement === 'forge') {
+      income += 2;
+    } else if (tile.improvement === 'market') {
       let adj = 0;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
@@ -144,7 +184,15 @@ export function getCityIncome(state: GameState, city: City): number {
           if (!inBounds(nx, ny, state.size)) continue;
           const nt = state.tiles[tileIdx(nx, ny, state.size)];
           if (nt.improvement === 'port' || nt.improvement === 'city') {
-            adj++;
+            const ntCity =
+              nt.improvement === 'city'
+                ? getCityAt(state, nt.index)
+                : nt.ownerCityId
+                  ? state.cities[nt.ownerCityId]
+                  : null;
+            if (ntCity && ntCity.ownerId === city.ownerId) {
+              adj++;
+            }
           }
         }
       }
@@ -364,9 +412,15 @@ export function getDefenseMultiplier(
     return { mult: 1.5, label: 'Mountain (1.5×)' };
   }
   if (tile.terrain === 'forest' && tribe && hasTech(tribe, 'archery')) {
+    if (tribe.tribeId === 'nordmark') {
+      return { mult: 1.65, label: 'Frostborn Forest (1.65×)' };
+    }
     return { mult: 1.5, label: 'Forest Cover (1.5×)' };
   }
   if (tile.terrain === 'forest') {
+    if (tribe?.tribeId === 'nordmark') {
+      return { mult: 1.4, label: 'Frostborn Forest (1.4×)' };
+    }
     return { mult: 1.25, label: 'Forest (1.25×)' };
   }
   return { mult: 1.0, label: 'Open Terrain (1.0×)' };
@@ -400,13 +454,14 @@ export function computeCombatForecast(
   const defenderRemainingHp = defender.hp - attackerDamageDealt;
   const defenderSurvives = defenderRemainingHp > 0;
 
-  // Retaliation only happens if defender survives AND attacker is within defender's range
+  // Retaliation only happens if defender survives AND attacker is within defender's effective range
   const dist = Math.max(
     Math.abs(attacker.x - defender.x),
     Math.abs(attacker.y - defender.y),
   );
+  const defRange = getUnitEffectiveRange(state, defender);
   let defenderDamageDealt = 0;
-  if (defenderSurvives && dist <= defDef.range && defDef.def > 0) {
+  if (defenderSurvives && dist <= defRange && defDef.def > 0) {
     defenderDamageDealt =
       totalForce <= 0
         ? 0
@@ -448,8 +503,12 @@ export function canUnitEnterTile(
   // Land unit
   if (tile.terrain === 'deep_water') return false;
   if (tile.terrain === 'shallow_water') {
-    // Can embark only via an allied/neutral Port with Sailing
-    return tile.improvement === 'port' && hasTech(tribe, 'sailing');
+    // Can embark only via a friendly or neutral Port with Sailing (never an enemy Port)
+    if (tile.improvement !== 'port' || !hasTech(tribe, 'sailing')) return false;
+    const portOwnerCity = tile.ownerCityId
+      ? state.cities[tile.ownerCityId]
+      : null;
+    return !portOwnerCity || portOwnerCity.ownerId === unit.ownerId;
   }
   if (tile.terrain === 'mountain') {
     return hasTech(tribe, 'climbing') || hasTech(tribe, 'mining');
@@ -462,7 +521,9 @@ export function getReachableTiles(state: GameState, unitId: string): number[] {
   if (!unit || unit.hasMoved) return [];
 
   const def = UNITS[unit.type];
-  const maxMove = def.move;
+  const unitTribe = state.tribes[unit.ownerId];
+  const maxMove =
+    def.isNaval && unitTribe?.tribeId === 'thalassa' ? def.move + 1 : def.move;
   const startTile = state.tiles[unit.tileIndex];
 
   // Dijkstra / BFS over movement budget
@@ -504,8 +565,16 @@ export function getReachableTiles(state: GameState, unitId: string): number[] {
         const nTile = state.tiles[nIdx];
         if (!canUnitEnterTile(state, unit, nTile)) continue;
 
-        // Movement step cost
-        const roadStep = curTile.hasRoad && nTile.hasRoad;
+        // Movement step cost: friendly cities act as paved road hubs so entering/exiting gets 2x speed
+        const curIsRoadNode =
+          curTile.hasRoad ||
+          (curTile.improvement === 'city' &&
+            getCityAt(state, curTile.index)?.ownerId === unit.ownerId);
+        const nextIsRoadNode =
+          nTile.hasRoad ||
+          (nTile.improvement === 'city' &&
+            getCityAt(state, nTile.index)?.ownerId === unit.ownerId);
+        const roadStep = curIsRoadNode && nextIsRoadNode;
         let stepCost = roadStep ? 0.5 : 1.0;
 
         // Rough terrain, disembarking, embarking, or entering enemy ZOC ends movement on that tile
@@ -554,6 +623,7 @@ export function getAttackableTargets(state: GameState, unitId: string): number[]
   if (unit.hasMoved && !def.dash) return [];
 
   const tribe = state.tribes[unit.ownerId];
+  const effectiveRange = getUnitEffectiveRange(state, unit);
   const targets: number[] = [];
 
   for (const other of Object.values(state.units)) {
@@ -563,11 +633,37 @@ export function getAttackableTargets(state: GameState, unitId: string): number[]
       Math.abs(other.x - unit.x),
       Math.abs(other.y - unit.y),
     );
-    if (dist <= def.range) {
+    if (dist <= effectiveRange) {
+      // Land melee units cannot swing across open water at offshore vessels (only docked Ports)
+      if (!def.isNaval && effectiveRange === 1) {
+        const targetTile = state.tiles[other.tileIndex];
+        if (
+          (targetTile.terrain === 'shallow_water' ||
+            targetTile.terrain === 'deep_water') &&
+          targetTile.improvement !== 'port'
+        ) {
+          continue;
+        }
+      }
       targets.push(other.tileIndex);
     }
   }
   return targets;
+}
+
+/**
+ * Returns true only when a unit genuinely has at least one meaningful action left this turn
+ * (can move, capture, heal, or has an enemy currently in attack range).
+ */
+export function canUnitAct(state: GameState, unit: Unit): boolean {
+  if (!unit) return false;
+  if (canCaptureAt(state, unit.id)) return true;
+  if (!unit.hasMoved) return true;
+  const def = UNITS[unit.type];
+  if (!unit.hasAttacked && def.dash) {
+    return getAttackableTargets(state, unit.id).length > 0;
+  }
+  return false;
 }
 
 export function moveUnit(
@@ -594,12 +690,22 @@ export function moveUnit(
     targetTile.terrain !== 'shallow_water' &&
     targetTile.terrain !== 'deep_water'
   ) {
+    const wasBattleship = unit.type === 'battleship';
     const landType = unit.carriedType ?? 'warrior';
     unit.type = landType;
     unit.carriedType = undefined;
     const landDef = UNITS[landType];
-    unit.maxHp = unit.isVeteran ? landDef.maxHp + 5 : landDef.maxHp;
-    unit.hp = Math.min(unit.hp, unit.maxHp);
+    const ferroBonus =
+      next.tribes[unit.ownerId]?.tribeId === 'ferro' &&
+      landType === 'swordsman'
+        ? 2
+        : 0;
+    const landMaxHp =
+      (unit.isVeteran ? landDef.maxHp + 5 : landDef.maxHp) + ferroBonus;
+    // Strip any temporary Battleship hull HP bonus so upgrading+disembarking cannot be used as a free heal
+    const hullBonus = wasBattleship ? Math.max(0, 15 - landMaxHp) : 0;
+    unit.maxHp = landMaxHp;
+    unit.hp = Math.max(1, Math.min(landMaxHp, unit.hp - hullBonus));
   }
 
   unit.tileIndex = targetTileIndex;
@@ -632,8 +738,127 @@ export function moveUnit(
     unitId: unit.id,
   });
 
+  // Trigger Ancient Ruins expedition if stepping onto Ruins!
+  if (targetTile.improvement === 'ruins') {
+    claimAncientRuinsMut(next, unit, targetTileIndex);
+  }
+
   next.tribes[unit.ownerId].score = computeTribeScore(next, unit.ownerId);
   return next;
+}
+
+/**
+ * Resolves an Ancient Ruins treasure expedition deterministically when a unit enters the tile.
+ */
+function claimAncientRuinsMut(
+  state: GameState,
+  unit: Unit,
+  tileIndex: number,
+): void {
+  const tile = state.tiles[tileIndex];
+  if (!tile || tile.improvement !== 'ruins') return;
+  tile.improvement = 'none';
+
+  const tribe = state.tribes[unit.ownerId];
+  const hash =
+    (Math.imul(state.seed ^ (tileIndex * 2654435761), 2246822519) ^
+      (state.turn * 668265263)) >>>
+    0;
+  const roll = hash % 5;
+
+  let label = 'Ruins: +10★ Treasure!';
+
+  if (roll === 0) {
+    tribe.stars += 10;
+    label = 'Ruins: +10★ Treasure!';
+  } else if (roll === 1) {
+    const unlockable = TECH_LIST.filter(
+      (t) =>
+        !hasTech(tribe, t.id) &&
+        (!t.prereq || hasTech(tribe, t.prereq)),
+    ).sort((a, b) => a.tier - b.tier);
+    if (unlockable.length > 0) {
+      const freeTech = unlockable[0];
+      tribe.unlockedTechs.push(freeTech.id);
+      label = `Ruins: Free ${freeTech.name}!`;
+    } else {
+      tribe.stars += 10;
+      label = 'Ruins: +10★ Ancient Lore!';
+    }
+  } else if (roll === 2) {
+    const myCities = getTribeCities(state, unit.ownerId);
+    if (myCities.length > 0) {
+      myCities.sort(
+        (a, b) =>
+          Math.hypot(a.x - tile.x, a.y - tile.y) -
+          Math.hypot(b.x - tile.x, b.y - tile.y),
+      );
+      const nearest = myCities[0];
+      addCityPopulation(state, nearest.id, 3, tribe.isAI);
+      label = `Ruins: +3 Pop (${nearest.name})!`;
+    } else {
+      tribe.stars += 10;
+      label = 'Ruins: +10★ Relics!';
+    }
+  } else if (roll === 3) {
+    revealAround(tribe.explored, tile.x, tile.y, state.size, 4);
+    label = 'Ruins: Star Chart Revealed!';
+  } else {
+    // Spawn a Veteran Swordsman on an adjacent open land tile
+    let spawnSpot: { idx: number; x: number; y: number } | null = null;
+    for (let dy = -1; dy <= 1 && !spawnSpot; dy++) {
+      for (let dx = -1; dx <= 1 && !spawnSpot; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = tile.x + dx;
+        const ny = tile.y + dy;
+        if (!inBounds(nx, ny, state.size)) continue;
+        const nIdx = tileIdx(nx, ny, state.size);
+        const nt = state.tiles[nIdx];
+        if (
+          (nt.terrain === 'field' || nt.terrain === 'forest') &&
+          !getUnitAt(state, nIdx)
+        ) {
+          spawnSpot = { idx: nIdx, x: nx, y: ny };
+        }
+      }
+    }
+    if (spawnSpot) {
+      const ferroBonus = tribe.tribeId === 'ferro' ? 2 : 0;
+      const vetMaxHp = UNITS.swordsman.maxHp + 5 + ferroBonus;
+      const vetId = `unit_${state.nextEntityId++}`;
+      state.units[vetId] = {
+        id: vetId,
+        type: 'swordsman',
+        ownerId: unit.ownerId,
+        homeCityId: null,
+        tileIndex: spawnSpot.idx,
+        x: spawnSpot.x,
+        y: spawnSpot.y,
+        hp: vetMaxHp,
+        maxHp: vetMaxHp,
+        kills: 3,
+        isVeteran: true,
+        hasMoved: true,
+        hasAttacked: true,
+      };
+      revealAround(tribe.explored, spawnSpot.x, spawnSpot.y, state.size, 1);
+      label = 'Ruins: Veteran Swordsman!';
+    } else {
+      tribe.stars += 10;
+      label = 'Ruins: +10★ Relics!';
+    }
+  }
+
+  state.lastEvents.push({
+    id: nextVisualEventId(),
+    kind: 'ruins',
+    fromX: tile.x,
+    fromY: tile.y,
+    toX: tile.x,
+    toY: tile.y,
+    label,
+    color: '#a855f7',
+  });
 }
 
 export function attackUnit(
@@ -672,10 +897,25 @@ export function attackUnit(
       atk.isVeteran = true;
       atk.maxHp += 5;
       atk.hp = atk.maxHp;
+      next.lastEvents.push({
+        id: nextVisualEventId(),
+        kind: 'levelup',
+        fromX: toX,
+        fromY: toY,
+        toX,
+        toY,
+        label: 'Veteran! +5 HP',
+        color: '#f59e0b',
+      });
     }
 
-    // Melee attackers advance into cleared tile (if passable)
-    if (atkDef.range === 1 && canUnitEnterTile(next, atk, next.tiles[targetTileIndex])) {
+    // Melee attackers advance into cleared adjacent tile (if passable)
+    const attackDist = Math.max(Math.abs(fromX - toX), Math.abs(fromY - toY));
+    if (
+      atkDef.range === 1 &&
+      attackDist === 1 &&
+      canUnitEnterTile(next, atk, next.tiles[targetTileIndex])
+    ) {
       atk.tileIndex = targetTileIndex;
       atk.x = toX;
       atk.y = toY;
@@ -687,15 +927,40 @@ export function attackUnit(
         next.size,
         vision,
       );
+      if (next.tiles[targetTileIndex].improvement === 'ruins') {
+        claimAncientRuinsMut(next, atk, targetTileIndex);
+      }
     }
 
     // Knight Persist: killing a unit resets attack so Knight can chain-attack!
     if (atkDef.persist) {
       atk.hasAttacked = false;
       atk.hasMoved = true;
-    } else if (atkDef.escape) {
+      next.lastEvents.push({
+        id: nextVisualEventId(),
+        kind: 'levelup',
+        fromX: atk.x,
+        fromY: atk.y,
+        toX: atk.x,
+        toY: atk.y,
+        label: 'Persist!',
+        color: '#f97316',
+      });
+    } else if (atkDef.escape && !atk.hasEscaped) {
       atk.hasAttacked = true;
-      // Rider Escape allows moving after attacking if it hasn't moved yet
+      // Rider Escape lets the Rider reposition once after attacking (even if it moved first!)
+      atk.hasMoved = false;
+      atk.hasEscaped = true;
+      next.lastEvents.push({
+        id: nextVisualEventId(),
+        kind: 'move',
+        fromX: atk.x,
+        fromY: atk.y,
+        toX: atk.x,
+        toY: atk.y,
+        label: 'Escape!',
+        color: '#0ea5e9',
+      });
     } else {
       atk.hasAttacked = true;
       atk.hasMoved = true;
@@ -708,7 +973,20 @@ export function attackUnit(
       next.tribes[defUnit.ownerId].unitsDefeated += 1;
     } else {
       atk.hasAttacked = true;
-      if (!atkDef.escape) {
+      if (atkDef.escape && !atk.hasEscaped) {
+        atk.hasMoved = false;
+        atk.hasEscaped = true;
+        next.lastEvents.push({
+          id: nextVisualEventId(),
+          kind: 'move',
+          fromX: atk.x,
+          fromY: atk.y,
+          toX: atk.x,
+          toY: atk.y,
+          label: 'Escape!',
+          color: '#0ea5e9',
+        });
+      } else {
         atk.hasMoved = true;
       }
     }
@@ -931,11 +1209,23 @@ export function upgradeBoatToBattleship(
   return next;
 }
 
+export function getUnitDisbandRefund(unit: Unit): number {
+  if (unit.type === 'boat') {
+    const carriedCost = UNITS[unit.carriedType ?? 'warrior'].cost;
+    return Math.floor(carriedCost / 2);
+  }
+  if (unit.type === 'battleship') {
+    const carriedCost = UNITS[unit.carriedType ?? 'warrior'].cost;
+    return Math.floor((UNITS.battleship.cost + carriedCost) / 2);
+  }
+  return Math.floor(UNITS[unit.type].cost / 2);
+}
+
 export function disbandUnit(state: GameState, unitId: string): GameState {
   const unit = state.units[unitId];
   if (!unit) return state;
   const next = cloneGameState(state);
-  const refund = Math.floor(UNITS[unit.type].cost / 2);
+  const refund = getUnitDisbandRefund(unit);
   if (refund > 0) {
     next.tribes[unit.ownerId].stars += refund;
   }
@@ -1074,50 +1364,66 @@ function applyUpgradeRewardMut(
 }
 
 function spawnGiantAtCity(state: GameState, city: City): void {
-  // Push existing unit on the city tile to an open adjacent tile if present
+  const findOpenLandNear = (maxRadius: number): { idx: number; x: number; y: number } | null => {
+    for (let r = 1; r <= maxRadius; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const nx = city.x + dx;
+          const ny = city.y + dy;
+          if (!inBounds(nx, ny, state.size)) continue;
+          const nIdx = tileIdx(nx, ny, state.size);
+          const nt = state.tiles[nIdx];
+          if (
+            nt.terrain !== 'deep_water' &&
+            nt.terrain !== 'shallow_water' &&
+            !getUnitAt(state, nIdx)
+          ) {
+            return { idx: nIdx, x: nx, y: ny };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  // Push existing unit on the city tile to an open nearby land tile (radius 1..2) if present
   const existing = getUnitAt(state, city.tileIndex);
   if (existing) {
-    let pushed = false;
-    for (let dy = -1; dy <= 1 && !pushed; dy++) {
-      for (let dx = -1; dx <= 1 && !pushed; dx++) {
+    const pushSpot = findOpenLandNear(2);
+    if (pushSpot) {
+      existing.tileIndex = pushSpot.idx;
+      existing.x = pushSpot.x;
+      existing.y = pushSpot.y;
+      createGiantUnit(state, city, city.tileIndex, city.x, city.y);
+      return;
+    }
+    // Last resort: search wider radius up to 3 for an open land tile for the Giant
+    const fallbackSpot = findOpenLandNear(3);
+    if (fallbackSpot) {
+      createGiantUnit(state, city, fallbackSpot.idx, fallbackSpot.x, fallbackSpot.y);
+      return;
+    }
+    // If literally surrounded by ocean/units, relocate existing unit onto water as a Boat if possible
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
         if (dx === 0 && dy === 0) continue;
         const nx = city.x + dx;
         const ny = city.y + dy;
         if (!inBounds(nx, ny, state.size)) continue;
         const nIdx = tileIdx(nx, ny, state.size);
-        const nt = state.tiles[nIdx];
-        if (
-          nt.terrain !== 'deep_water' &&
-          nt.terrain !== 'shallow_water' &&
-          !getUnitAt(state, nIdx)
-        ) {
+        if (!getUnitAt(state, nIdx)) {
+          existing.carriedType = existing.type;
+          existing.type = 'boat';
           existing.tileIndex = nIdx;
           existing.x = nx;
           existing.y = ny;
-          pushed = true;
+          createGiantUnit(state, city, city.tileIndex, city.x, city.y);
+          return;
         }
       }
     }
-    if (!pushed) {
-      // Spawn Giant on an adjacent open land tile instead
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = city.x + dx;
-          const ny = city.y + dy;
-          if (!inBounds(nx, ny, state.size)) continue;
-          const nIdx = tileIdx(nx, ny, state.size);
-          if (
-            state.tiles[nIdx].terrain !== 'deep_water' &&
-            state.tiles[nIdx].terrain !== 'shallow_water' &&
-            !getUnitAt(state, nIdx)
-          ) {
-            createGiantUnit(state, city, nIdx, nx, ny);
-            return;
-          }
-        }
-      }
-      return;
-    }
+    return;
   }
   createGiantUnit(state, city, city.tileIndex, city.x, city.y);
 }
@@ -1196,16 +1502,20 @@ export function trainUnit(
   if (!city) return state;
   const tribe = state.tribes[city.ownerId];
   const def = UNITS[unitType];
+  const cost = getUnitTrainCost(tribe, unitType);
   if (!def.trainable) return state;
   if (def.techRequired && !hasTech(tribe, def.techRequired)) return state;
-  if (tribe.stars < def.cost) return state;
+  if (tribe.stars < cost) return state;
   if (getUnitAt(state, city.tileIndex)) return state;
   if (getCityUnitCount(state, city.id) >= getCityUnitCap(state, city)) {
     return state;
   }
 
   const next = cloneGameState(state);
-  next.tribes[city.ownerId].stars -= def.cost;
+  next.tribes[city.ownerId].stars -= cost;
+  const ferroHpBonus =
+    tribe.tribeId === 'ferro' && unitType === 'swordsman' ? 2 : 0;
+  const maxHp = def.maxHp + ferroHpBonus;
   const id = `unit_${next.nextEntityId++}`;
   next.units[id] = {
     id,
@@ -1215,8 +1525,8 @@ export function trainUnit(
     tileIndex: city.tileIndex,
     x: city.x,
     y: city.y,
-    hp: def.maxHp,
-    maxHp: def.maxHp,
+    hp: maxHp,
+    maxHp,
     kills: 0,
     isVeteran: false,
     hasMoved: true,
@@ -1329,7 +1639,10 @@ export function getTileActions(
       requiresTech: 'farming',
       unlocked,
       affordable: tribe.stars >= 5,
-      description: 'Build golden wheat Farm (+2 City Population).',
+      description:
+        tribe.tribeId === 'solari'
+          ? 'Build golden wheat Farm (+2 Pop · +1★/turn Golden Harvest).'
+          : 'Build golden wheat Farm (+2 City Population).',
       kind: 'build',
     });
   }
@@ -1363,8 +1676,7 @@ export function getTileActions(
       kind: 'build',
     });
 
-    const clearUnlocked =
-      hasTech(tribe, 'roads') || hasTech(tribe, 'engineering');
+    const clearUnlocked = hasTech(tribe, 'roads');
     actions.push({
       id: 'clear_forest',
       label: 'Clear Forest',
@@ -1380,15 +1692,19 @@ export function getTileActions(
 
   if (tile.terrain === 'shallow_water' && tile.improvement === 'none') {
     const unlocked = hasTech(tribe, 'sailing');
+    const portCost = tribe.tribeId === 'thalassa' ? 5 : 7;
     actions.push({
       id: 'build_port',
       label: 'Build Port',
-      cost: 7,
+      cost: portCost,
       popGain: 2,
       requiresTech: 'sailing',
       unlocked,
-      affordable: tribe.stars >= 7,
-      description: 'Embark units into Boats (+2 City Population).',
+      affordable: tribe.stars >= portCost,
+      description:
+        tribe.tribeId === 'thalassa'
+          ? 'Embark units into Boats (+2 Pop · Sea Kings 5★ discount).'
+          : 'Embark units into Boats (+2 City Population).',
       kind: 'build',
     });
   }
@@ -1399,7 +1715,13 @@ export function getTileActions(
     tile.improvement === 'none' &&
     tile.resource === 'none'
   ) {
-    const adjFarms = countAdjacentImprovement(state, tile.x, tile.y, 'farm');
+    const adjFarms = countAdjacentImprovement(
+      state,
+      tile.x,
+      tile.y,
+      'farm',
+      tribeId,
+    );
     if (adjFarms > 0 || hasTech(tribe, 'shields')) {
       const meets = adjFarms > 0;
       actions.push({
@@ -1424,6 +1746,7 @@ export function getTileActions(
       tile.x,
       tile.y,
       'lumber_hut',
+      tribeId,
     );
     if (adjHuts > 0 || hasTech(tribe, 'mathematics')) {
       const meets = adjHuts > 0;
@@ -1444,7 +1767,13 @@ export function getTileActions(
       });
     }
 
-    const adjMines = countAdjacentImprovement(state, tile.x, tile.y, 'mine');
+    const adjMines = countAdjacentImprovement(
+      state,
+      tile.x,
+      tile.y,
+      'mine',
+      tribeId,
+    );
     if (adjMines > 0 || hasTech(tribe, 'smithery')) {
       const meets = adjMines > 0;
       actions.push({
@@ -1458,15 +1787,17 @@ export function getTileActions(
         meetsCriteria: meets,
         requirementNote: meets ? undefined : 'Needs adjacent Mine',
         description: meets
-          ? `+${adjMines * 2} Pop (2 per adjacent Mine).`
+          ? tribe.tribeId === 'ferro'
+            ? `+${adjMines * 2} Pop & +2★/turn (Iron Guild).`
+            : `+${adjMines * 2} Pop (2 per adjacent Mine).`
           : 'Must be placed adjacent to at least 1 Mine.',
         kind: 'build',
       });
     }
 
     const adjTrade =
-      countAdjacentImprovement(state, tile.x, tile.y, 'port') +
-      countAdjacentImprovement(state, tile.x, tile.y, 'city');
+      countAdjacentImprovement(state, tile.x, tile.y, 'port', tribeId) +
+      countAdjacentImprovement(state, tile.x, tile.y, 'city', tribeId);
     if (adjTrade > 0 || hasTech(tribe, 'trade')) {
       const meets = adjTrade > 0;
       actions.push({
@@ -1481,6 +1812,21 @@ export function getTileActions(
         description: meets
           ? `+${adjTrade * 2}★/turn (2★ per adj Port/City).`
           : 'Must be placed adjacent to at least 1 Port or City.',
+        kind: 'build',
+      });
+    }
+
+    // Plant Forest unlocked by Engineering (terraform empty field into forest!)
+    if (hasTech(tribe, 'engineering')) {
+      actions.push({
+        id: 'plant_forest',
+        label: 'Plant Forest',
+        cost: 5,
+        requiresTech: 'engineering',
+        unlocked: true,
+        affordable: tribe.stars >= 5,
+        meetsCriteria: true,
+        description: 'Grow a lush Forest for defense cover and Lumber Huts.',
         kind: 'build',
       });
     }
@@ -1512,6 +1858,7 @@ function countAdjacentImprovement(
   x: number,
   y: number,
   imp: Tile['improvement'],
+  tribeId: string,
 ): number {
   let c = 0;
   for (let dy = -1; dy <= 1; dy++) {
@@ -1520,7 +1867,16 @@ function countAdjacentImprovement(
       const nx = x + dx;
       const ny = y + dy;
       if (inBounds(nx, ny, state.size)) {
-        if (state.tiles[tileIdx(nx, ny, state.size)].improvement === imp) c++;
+        const nt = state.tiles[tileIdx(nx, ny, state.size)];
+        if (nt.improvement !== imp) continue;
+        // Only count friendly structures owned by this tribe
+        const ntCity =
+          imp === 'city'
+            ? getCityAt(state, nt.index)
+            : nt.ownerCityId
+              ? state.cities[nt.ownerCityId]
+              : null;
+        if (ntCity && ntCity.ownerId === tribeId) c++;
       }
     }
   }
@@ -1574,6 +1930,10 @@ export function performTileAction(
       break;
     case 'clear_forest':
       tile.terrain = 'field';
+      tile.resource = 'none';
+      break;
+    case 'plant_forest':
+      tile.terrain = 'forest';
       tile.resource = 'none';
       break;
     case 'build_port':
@@ -1644,12 +2004,33 @@ export function checkVictoryConditions(state: GameState): void {
     return;
   }
 
-  if (state.gameMode === 'domination' && !state.endlessContinued) {
+  if (
+    (state.gameMode === 'domination' || state.gameMode === 'glory') &&
+    !state.endlessContinued
+  ) {
     const aliveTribes = state.tribeOrder.filter(
       (id) => !state.tribes[id].isDefeated,
     );
     if (aliveTribes.length === 1 && aliveTribes[0] === state.humanTribeId) {
       state.winnerTribeId = state.humanTribeId;
+      return;
+    }
+
+    // 30-Turn Glory Mode completion after Turn 30 concludes
+    if (state.gameMode === 'glory' && state.turn > GLORY_TURN_LIMIT) {
+      for (const id of state.tribeOrder) {
+        if (!state.tribes[id].isDefeated) {
+          state.tribes[id].score = computeTribeScore(state, id);
+        }
+      }
+      const ranked = [...aliveTribes].sort(
+        (a, b) => state.tribes[b].score - state.tribes[a].score,
+      );
+      const leaderId = ranked[0] ?? state.humanTribeId;
+      state.winnerTribeId = leaderId;
+      if (leaderId !== state.humanTribeId) {
+        state.defeatState = true;
+      }
     }
   }
 }
@@ -1665,6 +2046,7 @@ export function startTribeTurn(state: GameState, tribeId: string): void {
     if (unit.ownerId === tribeId) {
       unit.hasMoved = false;
       unit.hasAttacked = false;
+      unit.hasEscaped = false;
       const vision =
         state.tiles[unit.tileIndex].terrain === 'mountain' ? 2 : 1;
       revealAround(tribe.explored, unit.x, unit.y, state.size, vision);
@@ -1716,13 +2098,215 @@ function migrateLegacySaveIfNeeded(): void {
   }
 }
 
-export function saveGameToSlot(slot: SaveSlotIndex, state: GameState): void {
+const PACK_TERRAIN: Tile['terrain'][] = [
+  'deep_water',
+  'shallow_water',
+  'field',
+  'forest',
+  'mountain',
+];
+const PACK_BIOME: Tile['biome'][] = [
+  'solari',
+  'nordmark',
+  'aurelian',
+  'kuroshima',
+  'thalassa',
+  'ferro',
+];
+const PACK_RESOURCE: Tile['resource'][] = [
+  'none',
+  'fruit',
+  'game',
+  'fish',
+  'whales',
+  'crop',
+  'ore',
+];
+const PACK_IMPROVEMENT: Tile['improvement'][] = [
+  'none',
+  'village',
+  'city',
+  'farm',
+  'mine',
+  'lumber_hut',
+  'port',
+  'windmill',
+  'sawmill',
+  'forge',
+  'market',
+  'landmark_network',
+  'landmark_wisdom',
+  'landmark_citadel',
+  'landmark_valor',
+  'landmark_eye',
+  'ruins',
+];
+
+function encodeBitString(bits: number[]): string {
+  const bytes = new Uint8Array(Math.ceil(bits.length / 8));
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i]) bytes[i >> 3] |= 1 << (i & 7);
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function decodeBitString(b64: string, length: number): number[] {
+  const bin = atob(b64);
+  const out = new Array<number>(length).fill(0);
+  for (let i = 0; i < length; i++) {
+    const byte = bin.charCodeAt(i >> 3) || 0;
+    out[i] = (byte >> (i & 7)) & 1;
+  }
+  return out;
+}
+
+/**
+ * Compact v2 save encoder (~8x smaller than raw JSON so even 3x 90x90 saves fit easily).
+ */
+export function serializeGameState(state: GameState): string {
+  const cityIdList = Object.keys(state.cities);
+  const cityIdToIdx = new Map<string, number>();
+  cityIdList.forEach((cid, idx) => cityIdToIdx.set(cid, idx + 1));
+
+  const packedTiles: number[] = new Array(state.tiles.length * 6);
+  for (let i = 0; i < state.tiles.length; i++) {
+    const t = state.tiles[i];
+    const base = i * 6;
+    packedTiles[base] = PACK_TERRAIN.indexOf(t.terrain);
+    packedTiles[base + 1] = PACK_BIOME.indexOf(t.biome);
+    packedTiles[base + 2] = PACK_RESOURCE.indexOf(t.resource);
+    packedTiles[base + 3] = PACK_IMPROVEMENT.indexOf(t.improvement);
+    packedTiles[base + 4] =
+      (t.hasRoad ? 1 : 0) | ((Math.round(t.elevation * 100) & 127) << 1);
+    packedTiles[base + 5] = t.ownerCityId
+      ? (cityIdToIdx.get(t.ownerCityId) ?? 0)
+      : 0;
+  }
+
+  const packedTribes: Record<string, unknown> = {};
+  for (const [k, tr] of Object.entries(state.tribes)) {
+    packedTribes[k] = {
+      ...tr,
+      explored: encodeBitString(tr.explored),
+    };
+  }
+
+  return JSON.stringify({
+    v: 2,
+    id: state.id,
+    seed: state.seed,
+    turn: state.turn,
+    size: state.size,
+    mapType: state.mapType,
+    gameMode: state.gameMode,
+    endlessContinued: state.endlessContinued,
+    activeTribeId: state.activeTribeId,
+    humanTribeId: state.humanTribeId,
+    cityIds: cityIdList,
+    tiles: packedTiles,
+    cities: state.cities,
+    units: state.units,
+    tribes: packedTribes,
+    tribeOrder: state.tribeOrder,
+    pendingUpgrades: state.pendingUpgrades,
+    winnerTribeId: state.winnerTribeId,
+    defeatState: state.defeatState,
+    nextEntityId: state.nextEntityId,
+    scoreHistory: state.scoreHistory,
+  });
+}
+
+export function deserializeGameState(raw: string): GameState | null {
   try {
-    localStorage.setItem(`${SAVE_SLOT_PREFIX}${slot}`, JSON.stringify(state));
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.tribes) return null;
+
+    if (parsed.v === 2 && Array.isArray(parsed.tiles)) {
+      const size = parsed.size as GameState['size'];
+      const total = size * size;
+      const cityIds: string[] = Array.isArray(parsed.cityIds)
+        ? parsed.cityIds
+        : [];
+      const tiles: Tile[] = new Array(total);
+      for (let i = 0; i < total; i++) {
+        const base = i * 6;
+        const flags = parsed.tiles[base + 4] ?? 0;
+        const ownerNum = parsed.tiles[base + 5] ?? 0;
+        tiles[i] = {
+          index: i,
+          x: i % size,
+          y: Math.floor(i / size),
+          terrain: PACK_TERRAIN[parsed.tiles[base]] ?? 'field',
+          biome: PACK_BIOME[parsed.tiles[base + 1]] ?? 'solari',
+          resource: PACK_RESOURCE[parsed.tiles[base + 2]] ?? 'none',
+          improvement: PACK_IMPROVEMENT[parsed.tiles[base + 3]] ?? 'none',
+          hasRoad: (flags & 1) === 1,
+          elevation: ((flags >> 1) & 127) / 100,
+          ownerCityId: ownerNum > 0 ? (cityIds[ownerNum - 1] ?? null) : null,
+        };
+      }
+
+      const tribes: Record<string, TribeState> = {};
+      for (const [k, v] of Object.entries(parsed.tribes)) {
+        const tr = v as TribeState & { explored: string | number[] };
+        tribes[k] = {
+          ...tr,
+          explored:
+            typeof tr.explored === 'string'
+              ? decodeBitString(tr.explored, total)
+              : tr.explored,
+          builtLandmarks: tr.builtLandmarks ?? [],
+        };
+      }
+
+      return {
+        id: parsed.id,
+        seed: parsed.seed,
+        turn: parsed.turn,
+        size,
+        mapType: parsed.mapType,
+        gameMode: parsed.gameMode,
+        endlessContinued: !!parsed.endlessContinued,
+        activeTribeId: parsed.activeTribeId,
+        humanTribeId: parsed.humanTribeId,
+        tiles,
+        cities: parsed.cities ?? {},
+        units: parsed.units ?? {},
+        tribes,
+        tribeOrder: parsed.tribeOrder ?? Object.keys(tribes),
+        pendingUpgrades: parsed.pendingUpgrades ?? [],
+        winnerTribeId: parsed.winnerTribeId ?? null,
+        defeatState: !!parsed.defeatState,
+        nextEntityId: parsed.nextEntityId ?? 1,
+        lastEvents: [],
+        scoreHistory: parsed.scoreHistory,
+      };
+    }
+
+    // Backwards-compatible v1 raw JSON save
+    if (Array.isArray(parsed.tiles)) {
+      return {
+        ...(parsed as GameState),
+        lastEvents: [],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveGameToSlot(slot: SaveSlotIndex, state: GameState): boolean {
+  try {
+    const serialized = serializeGameState(state);
+    localStorage.setItem(`${SAVE_SLOT_PREFIX}${slot}`, serialized);
     const summary = buildSaveSummary(slot, state);
     localStorage.setItem(`${SAVE_META_PREFIX}${slot}`, JSON.stringify(summary));
+    return true;
   } catch {
-    // Ignore quota errors on very large 90x90 saves
+    return false;
   }
 }
 
@@ -1731,9 +2315,7 @@ export function loadGameFromSlot(slot: SaveSlotIndex): GameState | null {
   try {
     const raw = localStorage.getItem(`${SAVE_SLOT_PREFIX}${slot}`);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
-    if (!parsed || !Array.isArray(parsed.tiles) || !parsed.tribes) return null;
-    return parsed;
+    return deserializeGameState(raw);
   } catch {
     return null;
   }
@@ -1762,8 +2344,8 @@ export function listSaveSlots(): (SaveSlotSummary | null)[] {
       }
       const stateRaw = localStorage.getItem(`${SAVE_SLOT_PREFIX}${slot}`);
       if (!stateRaw) return null;
-      const parsed = JSON.parse(stateRaw) as GameState;
-      if (!parsed || !Array.isArray(parsed.tiles) || !parsed.tribes) return null;
+      const parsed = deserializeGameState(stateRaw);
+      if (!parsed) return null;
       const summary = buildSaveSummary(slot, parsed);
       localStorage.setItem(`${SAVE_META_PREFIX}${slot}`, JSON.stringify(summary));
       return summary;

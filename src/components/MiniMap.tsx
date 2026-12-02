@@ -46,6 +46,22 @@ export const MiniMap: React.FC<MiniMapProps> = ({ state, onJumpToTile }) => {
           }
         }
         ctx.fillRect(x * cell, y * cell, Math.ceil(cell), Math.ceil(cell));
+        if (explored[idx] && state.tiles[idx].improvement === 'ruins') {
+          ctx.fillStyle = '#c084fc';
+          const rx = (x + 0.5) * cell;
+          const ry = (y + 0.5) * cell;
+          const rr = Math.max(2.1, cell * 0.38);
+          ctx.beginPath();
+          ctx.moveTo(rx, ry - rr);
+          ctx.lineTo(rx + rr, ry);
+          ctx.lineTo(rx, ry + rr);
+          ctx.lineTo(rx - rr, ry);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
       }
     }
 

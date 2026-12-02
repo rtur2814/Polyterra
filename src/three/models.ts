@@ -40,6 +40,16 @@ const GEO = {
   ring: new THREE.RingGeometry(0.38, 0.5, 16),
 };
 
+// Shared unlit jet-black BackSide material for crisp unit silhouette outlines
+const UNIT_OUTLINE_MAT = new THREE.MeshBasicMaterial({
+  color: 0x05070c,
+  side: THREE.BackSide,
+  toneMapped: false,
+  polygonOffset: true,
+  polygonOffsetFactor: 1,
+  polygonOffsetUnits: 1,
+});
+
 function addPart(
   group: THREE.Group,
   geometry: THREE.BufferGeometry,
@@ -56,6 +66,38 @@ function addPart(
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
   group.add(mesh);
+  return mesh;
+}
+
+/**
+ * Adds a unit sub-mesh paired with an inverted-hull (BackSide) black outline shell
+ * using constant world-space padding so every limb, weapon, sail, and hull gets an
+ * even, crisp silhouette outline that stands out clearly against every terrain and city.
+ */
+function addUnitPart(
+  group: THREE.Group,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  pos: [number, number, number],
+  scale: [number, number, number],
+  rot: [number, number, number] = [0, 0, 0],
+  castShadow = true,
+  outline = true,
+  outlinePad = 0.064,
+): THREE.Mesh {
+  const mesh = addPart(group, geometry, material, pos, scale, rot, castShadow);
+  if (outline && geometry !== GEO.ring) {
+    const ox = scale[0] + Math.min(outlinePad, Math.max(scale[0] * 1.15, 0.038));
+    const oy = scale[1] + Math.min(outlinePad, Math.max(scale[1] * 1.15, 0.038));
+    const oz = scale[2] + Math.min(outlinePad, Math.max(scale[2] * 1.15, 0.038));
+    const outlineMesh = new THREE.Mesh(geometry, UNIT_OUTLINE_MAT);
+    outlineMesh.position.set(pos[0], pos[1], pos[2]);
+    outlineMesh.scale.set(ox, oy, oz);
+    outlineMesh.rotation.set(rot[0], rot[1], rot[2]);
+    outlineMesh.castShadow = false;
+    outlineMesh.receiveShadow = false;
+    group.add(outlineMesh);
+  }
   return mesh;
 }
 
@@ -112,7 +154,8 @@ function addMedievalHouse(
 
 /**
  * Composite procedural low-poly 3D Unit models (bottom-center pivot y=0)
- * Styled to match the warm, charming storybook diorama look of Polyterra's tech-menu cover art.
+ * Styled to match the warm, charming storybook diorama look of Polyterra's tech-menu cover art,
+ * with crisp black inverted-hull outlines so every unit type pops cleanly during gameplay.
  */
 export function buildUnitModel(
   type: UnitType,
@@ -134,78 +177,106 @@ export function buildUnitModel(
   const creamSailMat = getMat(0xfcfaf2, 0.76, 0.02);
   const eyeMat = getMat(0x1e293b, 0.4, 0.1);
 
-  // Clean tribe-colored diorama plinth disc (omitted for boats which have white foam wake)
+  const part = (
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    pos: [number, number, number],
+    scale: [number, number, number],
+    rot: [number, number, number] = [0, 0, 0],
+    castShadow = true,
+    outline = true,
+  ) =>
+    addUnitPart(
+      group,
+      geometry,
+      material,
+      pos,
+      scale,
+      rot,
+      castShadow,
+      outline,
+      type === 'giant' ? 0.068 : 0.064,
+    );
+
+  // Clean tribe-colored diorama plinth disc with crisp black rim (omitted for boats which have white foam wake)
   if (type !== 'boat' && type !== 'battleship') {
+    const plinthDiameter = type === 'giant' ? 0.76 : 0.52;
     addPart(
       group,
       GEO.cyl8,
       getMat(tribe.primaryColor, 0.62, 0.08),
       [0, 0.025, 0],
-      [type === 'giant' ? 0.76 : 0.52, 0.05, type === 'giant' ? 0.76 : 0.52],
+      [plinthDiameter, 0.05, plinthDiameter],
       [0, 0, 0],
       false,
     );
+    const plinthOutline = new THREE.Mesh(GEO.cyl8, UNIT_OUTLINE_MAT);
+    plinthOutline.position.set(0, 0.024, 0);
+    plinthOutline.scale.set(plinthDiameter + 0.072, 0.056, plinthDiameter + 0.072);
+    plinthOutline.castShadow = false;
+    plinthOutline.receiveShadow = false;
+    group.add(plinthOutline);
   }
 
   if (type === 'warrior') {
-    addPart(group, GEO.box, darkSteelMat, [-0.07, 0.14, 0], [0.09, 0.2, 0.1]);
-    addPart(group, GEO.box, darkSteelMat, [0.07, 0.14, 0], [0.09, 0.2, 0.1]);
-    addPart(group, GEO.box, primaryMat, [0, 0.34, 0], [0.25, 0.24, 0.18]);
-    addPart(group, GEO.box, skinMat, [0, 0.54, 0], [0.19, 0.17, 0.19]);
-    addPart(group, GEO.box, steelMat, [0, 0.63, 0], [0.22, 0.09, 0.22]);
-    addPart(group, GEO.box, primaryMat, [0, 0.71, 0], [0.06, 0.1, 0.23]);
-    addPart(group, GEO.box, secondaryMat, [-0.19, 0.34, 0.06], [0.05, 0.25, 0.23]);
-    addPart(group, GEO.box, primaryMat, [-0.21, 0.34, 0.06], [0.03, 0.13, 0.13]);
-    addPart(group, GEO.box, steelMat, [0.19, 0.45, 0.08], [0.045, 0.35, 0.06], [0.25, 0, 0]);
-    addPart(group, GEO.box, goldMat, [0.19, 0.29, 0.05], [0.13, 0.045, 0.06]);
+    part(GEO.box, darkSteelMat, [-0.07, 0.14, 0], [0.09, 0.2, 0.1]);
+    part(GEO.box, darkSteelMat, [0.07, 0.14, 0], [0.09, 0.2, 0.1]);
+    part(GEO.box, primaryMat, [0, 0.34, 0], [0.25, 0.24, 0.18]);
+    part(GEO.box, skinMat, [0, 0.54, 0], [0.19, 0.17, 0.19]);
+    part(GEO.box, steelMat, [0, 0.63, 0], [0.22, 0.09, 0.22]);
+    part(GEO.box, primaryMat, [0, 0.71, 0], [0.06, 0.1, 0.23]);
+    part(GEO.box, secondaryMat, [-0.19, 0.34, 0.06], [0.05, 0.25, 0.23]);
+    part(GEO.box, primaryMat, [-0.21, 0.34, 0.06], [0.03, 0.13, 0.13], [0, 0, 0], true, false);
+    part(GEO.box, steelMat, [0.19, 0.45, 0.08], [0.045, 0.35, 0.06], [0.25, 0, 0]);
+    part(GEO.box, goldMat, [0.19, 0.29, 0.05], [0.13, 0.045, 0.06]);
   } else if (type === 'rider') {
-    addPart(group, GEO.box, horseMat, [0, 0.28, 0], [0.23, 0.18, 0.44]);
-    addPart(group, GEO.box, horseMat, [0, 0.42, 0.2], [0.14, 0.19, 0.16], [0.35, 0, 0]);
-    addPart(group, GEO.box, horseMat, [0, 0.49, 0.3], [0.12, 0.11, 0.19], [0.15, 0, 0]);
-    addPart(group, GEO.box, darkWoodMat, [-0.08, 0.12, 0.14], [0.06, 0.2, 0.06]);
-    addPart(group, GEO.box, darkWoodMat, [0.08, 0.12, 0.14], [0.06, 0.2, 0.06]);
-    addPart(group, GEO.box, darkWoodMat, [-0.08, 0.12, -0.14], [0.06, 0.2, 0.06]);
-    addPart(group, GEO.box, darkWoodMat, [0.08, 0.12, -0.14], [0.06, 0.2, 0.06]);
-    addPart(group, GEO.box, primaryMat, [0, 0.48, -0.02], [0.2, 0.22, 0.16]);
-    addPart(group, GEO.box, skinMat, [0, 0.65, -0.02], [0.16, 0.15, 0.16]);
-    addPart(group, GEO.cone4, primaryMat, [0, 0.78, -0.02], [0.22, 0.16, 0.22]);
-    addPart(group, GEO.cyl6, woodMat, [0.15, 0.56, 0.18], [0.035, 0.62, 0.035], [1.15, 0, 0]);
-    addPart(group, GEO.cone4, steelMat, [0.15, 0.69, 0.46], [0.075, 0.14, 0.075], [1.15, 0, 0]);
+    part(GEO.box, horseMat, [0, 0.28, 0], [0.23, 0.18, 0.44]);
+    part(GEO.box, horseMat, [0, 0.42, 0.2], [0.14, 0.19, 0.16], [0.35, 0, 0]);
+    part(GEO.box, horseMat, [0, 0.49, 0.3], [0.12, 0.11, 0.19], [0.15, 0, 0]);
+    part(GEO.box, darkWoodMat, [-0.08, 0.12, 0.14], [0.06, 0.2, 0.06]);
+    part(GEO.box, darkWoodMat, [0.08, 0.12, 0.14], [0.06, 0.2, 0.06]);
+    part(GEO.box, darkWoodMat, [-0.08, 0.12, -0.14], [0.06, 0.2, 0.06]);
+    part(GEO.box, darkWoodMat, [0.08, 0.12, -0.14], [0.06, 0.2, 0.06]);
+    part(GEO.box, primaryMat, [0, 0.48, -0.02], [0.2, 0.22, 0.16]);
+    part(GEO.box, skinMat, [0, 0.65, -0.02], [0.16, 0.15, 0.16]);
+    part(GEO.cone4, primaryMat, [0, 0.78, -0.02], [0.22, 0.16, 0.22]);
+    part(GEO.cyl6, woodMat, [0.15, 0.56, 0.18], [0.035, 0.62, 0.035], [1.15, 0, 0]);
+    part(GEO.cone4, steelMat, [0.15, 0.69, 0.46], [0.075, 0.14, 0.075], [1.15, 0, 0]);
   } else if (type === 'archer') {
-    addPart(group, GEO.box, darkSteelMat, [-0.06, 0.14, 0], [0.08, 0.2, 0.09]);
-    addPart(group, GEO.box, darkSteelMat, [0.06, 0.14, 0], [0.08, 0.2, 0.09]);
-    addPart(group, GEO.box, primaryMat, [0, 0.34, 0], [0.22, 0.24, 0.16]);
-    addPart(group, GEO.box, skinMat, [0, 0.53, 0], [0.18, 0.16, 0.18]);
-    addPart(group, GEO.cone6, primaryMat, [0, 0.67, -0.02], [0.25, 0.18, 0.25], [-0.2, 0, 0]);
-    addPart(group, GEO.cyl6, woodMat, [-0.08, 0.38, -0.12], [0.08, 0.24, 0.08], [0.15, 0, 0.25]);
-    addPart(group, GEO.box, woodMat, [0.18, 0.44, 0.12], [0.04, 0.36, 0.04], [0, 0, 0.2]);
-    addPart(group, GEO.box, woodMat, [0.18, 0.26, 0.12], [0.04, 0.18, 0.04], [0, 0, -0.45]);
-    addPart(group, GEO.box, secondaryMat, [0.14, 0.42, 0.06], [0.02, 0.42, 0.02]);
+    part(GEO.box, darkSteelMat, [-0.06, 0.14, 0], [0.08, 0.2, 0.09]);
+    part(GEO.box, darkSteelMat, [0.06, 0.14, 0], [0.08, 0.2, 0.09]);
+    part(GEO.box, primaryMat, [0, 0.34, 0], [0.22, 0.24, 0.16]);
+    part(GEO.box, skinMat, [0, 0.53, 0], [0.18, 0.16, 0.18]);
+    part(GEO.cone6, primaryMat, [0, 0.67, -0.02], [0.25, 0.18, 0.25], [-0.2, 0, 0]);
+    part(GEO.cyl6, woodMat, [-0.08, 0.38, -0.12], [0.08, 0.24, 0.08], [0.15, 0, 0.25]);
+    part(GEO.box, woodMat, [0.18, 0.44, 0.12], [0.04, 0.36, 0.04], [0, 0, 0.2]);
+    part(GEO.box, woodMat, [0.18, 0.26, 0.12], [0.04, 0.18, 0.04], [0, 0, -0.45]);
+    part(GEO.box, secondaryMat, [0.14, 0.42, 0.06], [0.02, 0.42, 0.02], [0, 0, 0], true, false);
   } else if (type === 'defender') {
-    addPart(group, GEO.box, darkSteelMat, [-0.08, 0.14, 0], [0.1, 0.2, 0.11]);
-    addPart(group, GEO.box, darkSteelMat, [0.08, 0.14, 0], [0.1, 0.2, 0.11]);
-    addPart(group, GEO.box, steelMat, [0, 0.36, 0], [0.28, 0.28, 0.22]);
-    addPart(group, GEO.box, primaryMat, [0, 0.36, 0.11], [0.18, 0.2, 0.04]);
-    addPart(group, GEO.box, steelMat, [0, 0.58, 0], [0.22, 0.2, 0.22]);
-    addPart(group, GEO.box, primaryMat, [0, 0.72, 0], [0.07, 0.12, 0.25]);
-    addPart(group, GEO.box, steelMat, [0, 0.36, 0.22], [0.39, 0.48, 0.06]);
-    addPart(group, GEO.box, primaryMat, [0, 0.36, 0.25], [0.27, 0.36, 0.03]);
-    addPart(group, GEO.box, goldMat, [0, 0.36, 0.27], [0.09, 0.09, 0.03]);
+    part(GEO.box, darkSteelMat, [-0.08, 0.14, 0], [0.1, 0.2, 0.11]);
+    part(GEO.box, darkSteelMat, [0.08, 0.14, 0], [0.1, 0.2, 0.11]);
+    part(GEO.box, steelMat, [0, 0.36, 0], [0.28, 0.28, 0.22]);
+    part(GEO.box, primaryMat, [0, 0.36, 0.11], [0.18, 0.2, 0.04], [0, 0, 0], true, false);
+    part(GEO.box, steelMat, [0, 0.58, 0], [0.22, 0.2, 0.22]);
+    part(GEO.box, primaryMat, [0, 0.72, 0], [0.07, 0.12, 0.25]);
+    part(GEO.box, steelMat, [0, 0.36, 0.22], [0.39, 0.48, 0.06]);
+    part(GEO.box, primaryMat, [0, 0.36, 0.25], [0.27, 0.36, 0.03], [0, 0, 0], true, false);
+    part(GEO.box, goldMat, [0, 0.36, 0.27], [0.09, 0.09, 0.03], [0, 0, 0], true, false);
   } else if (type === 'swordsman') {
-    addPart(group, GEO.box, darkSteelMat, [-0.08, 0.15, 0], [0.1, 0.22, 0.11]);
-    addPart(group, GEO.box, darkSteelMat, [0.08, 0.15, 0], [0.1, 0.22, 0.11]);
-    addPart(group, GEO.box, steelMat, [0, 0.37, 0], [0.28, 0.28, 0.22]);
-    addPart(group, GEO.box, primaryMat, [-0.19, 0.46, 0], [0.12, 0.11, 0.2]);
-    addPart(group, GEO.box, primaryMat, [0.19, 0.46, 0], [0.12, 0.11, 0.2]);
-    addPart(group, GEO.box, steelMat, [0, 0.59, 0], [0.21, 0.2, 0.21]);
-    addPart(group, GEO.box, goldMat, [0, 0.6, 0.11], [0.16, 0.05, 0.03]);
-    addPart(group, GEO.box, steelMat, [0.23, 0.54, 0.1], [0.06, 0.52, 0.08], [0.2, 0, -0.15]);
-    addPart(group, GEO.box, goldMat, [0.21, 0.31, 0.06], [0.18, 0.05, 0.07]);
+    part(GEO.box, darkSteelMat, [-0.08, 0.15, 0], [0.1, 0.22, 0.11]);
+    part(GEO.box, darkSteelMat, [0.08, 0.15, 0], [0.1, 0.22, 0.11]);
+    part(GEO.box, steelMat, [0, 0.37, 0], [0.28, 0.28, 0.22]);
+    part(GEO.box, primaryMat, [-0.19, 0.46, 0], [0.12, 0.11, 0.2]);
+    part(GEO.box, primaryMat, [0.19, 0.46, 0], [0.12, 0.11, 0.2]);
+    part(GEO.box, steelMat, [0, 0.59, 0], [0.21, 0.2, 0.21]);
+    part(GEO.box, goldMat, [0, 0.6, 0.11], [0.16, 0.05, 0.03], [0, 0, 0], true, false);
+    part(GEO.box, steelMat, [0.23, 0.54, 0.1], [0.06, 0.52, 0.08], [0.2, 0, -0.15]);
+    part(GEO.box, goldMat, [0.21, 0.31, 0.06], [0.18, 0.05, 0.07]);
   } else if (type === 'catapult') {
-    addPart(group, GEO.box, woodMat, [0, 0.16, 0], [0.44, 0.1, 0.54]);
-    addPart(group, GEO.box, woodMat, [-0.18, 0.34, 0.04], [0.07, 0.34, 0.08]);
-    addPart(group, GEO.box, woodMat, [0.18, 0.34, 0.04], [0.07, 0.34, 0.08]);
-    addPart(group, GEO.box, primaryMat, [0, 0.48, 0.04], [0.42, 0.08, 0.09]);
+    part(GEO.box, woodMat, [0, 0.16, 0], [0.44, 0.1, 0.54]);
+    part(GEO.box, woodMat, [-0.18, 0.34, 0.04], [0.07, 0.34, 0.08]);
+    part(GEO.box, woodMat, [0.18, 0.34, 0.04], [0.07, 0.34, 0.08]);
+    part(GEO.box, primaryMat, [0, 0.48, 0.04], [0.42, 0.08, 0.09]);
     const wPos: [number, number, number][] = [
       [-0.25, 0.14, 0.18],
       [0.25, 0.14, 0.18],
@@ -213,64 +284,64 @@ export function buildUnitModel(
       [0.25, 0.14, -0.18],
     ];
     for (const p of wPos) {
-      addPart(group, GEO.cyl8, darkWoodMat, p, [0.18, 0.06, 0.18], [0, 0, Math.PI / 2]);
+      part(GEO.cyl8, darkWoodMat, p, [0.18, 0.06, 0.18], [0, 0, Math.PI / 2]);
     }
-    addPart(group, GEO.box, woodMat, [0, 0.38, -0.08], [0.07, 0.52, 0.07], [-0.85, 0, 0]);
-    addPart(group, GEO.dodeca, getMat(0x94a3b8, 0.88, 0.05), [0, 0.56, -0.26], [0.19, 0.19, 0.19]);
+    part(GEO.box, woodMat, [0, 0.38, -0.08], [0.07, 0.52, 0.07], [-0.85, 0, 0]);
+    part(GEO.dodeca, getMat(0x94a3b8, 0.88, 0.05), [0, 0.56, -0.26], [0.19, 0.19, 0.19]);
   } else if (type === 'knight') {
-    addPart(group, GEO.box, steelMat, [0, 0.3, 0], [0.26, 0.22, 0.48]);
-    addPart(group, GEO.box, primaryMat, [0, 0.28, 0], [0.28, 0.14, 0.34]);
-    addPart(group, GEO.box, steelMat, [0, 0.45, 0.22], [0.16, 0.2, 0.18], [0.3, 0, 0]);
-    addPart(group, GEO.box, darkSteelMat, [-0.1, 0.12, 0.16], [0.07, 0.22, 0.07]);
-    addPart(group, GEO.box, darkSteelMat, [0.1, 0.12, 0.16], [0.07, 0.22, 0.07]);
-    addPart(group, GEO.box, darkSteelMat, [-0.1, 0.12, -0.16], [0.07, 0.22, 0.07]);
-    addPart(group, GEO.box, darkSteelMat, [0.1, 0.12, -0.16], [0.07, 0.22, 0.07]);
-    addPart(group, GEO.box, steelMat, [0, 0.54, -0.02], [0.22, 0.24, 0.18]);
-    addPart(group, GEO.box, steelMat, [0, 0.72, -0.02], [0.17, 0.17, 0.17]);
-    addPart(group, GEO.box, primaryMat, [0, 0.85, -0.06], [0.07, 0.14, 0.24]);
-    addPart(group, GEO.cone6, goldMat, [0.18, 0.58, 0.28], [0.08, 0.65, 0.08], [1.3, 0, 0]);
+    part(GEO.box, steelMat, [0, 0.3, 0], [0.26, 0.22, 0.48]);
+    part(GEO.box, primaryMat, [0, 0.28, 0], [0.28, 0.14, 0.34]);
+    part(GEO.box, steelMat, [0, 0.45, 0.22], [0.16, 0.2, 0.18], [0.3, 0, 0]);
+    part(GEO.box, darkSteelMat, [-0.1, 0.12, 0.16], [0.07, 0.22, 0.07]);
+    part(GEO.box, darkSteelMat, [0.1, 0.12, 0.16], [0.07, 0.22, 0.07]);
+    part(GEO.box, darkSteelMat, [-0.1, 0.12, -0.16], [0.07, 0.22, 0.07]);
+    part(GEO.box, darkSteelMat, [0.1, 0.12, -0.16], [0.07, 0.22, 0.07]);
+    part(GEO.box, steelMat, [0, 0.54, -0.02], [0.22, 0.24, 0.18]);
+    part(GEO.box, steelMat, [0, 0.72, -0.02], [0.17, 0.17, 0.17]);
+    part(GEO.box, primaryMat, [0, 0.85, -0.06], [0.07, 0.14, 0.24]);
+    part(GEO.cone6, goldMat, [0.18, 0.58, 0.28], [0.08, 0.65, 0.08], [1.3, 0, 0]);
   } else if (type === 'boat') {
     // Cover-art miniature wooden sailboat with twin billowing cream sails & glowing foam ring
-    addPart(
-      group,
+    part(
       GEO.ring,
       getMat(0xe8fbff, 0.25, 0.02, true, 0x38bdf8),
       [0, 0.02, 0],
       [1.04, 1.04, 1],
       [-Math.PI / 2, 0, 0],
       false,
+      false,
     );
-    addPart(group, GEO.box, woodMat, [0, 0.11, 0], [0.34, 0.13, 0.56]);
-    addPart(group, GEO.box, darkWoodMat, [0, 0.18, 0], [0.28, 0.04, 0.48]);
-    addPart(group, GEO.cone4, woodMat, [0, 0.13, 0.35], [0.32, 0.24, 0.2], [Math.PI / 2, Math.PI / 4, 0]);
-    addPart(group, GEO.cone4, woodMat, [0, 0.13, -0.33], [0.28, 0.16, 0.18], [-Math.PI / 2, Math.PI / 4, 0]);
-    addPart(group, GEO.cyl6, darkWoodMat, [0, 0.46, 0.02], [0.036, 0.66, 0.036]);
+    part(GEO.box, woodMat, [0, 0.11, 0], [0.34, 0.13, 0.56]);
+    part(GEO.box, darkWoodMat, [0, 0.18, 0], [0.28, 0.04, 0.48], [0, 0, 0], true, false);
+    part(GEO.cone4, woodMat, [0, 0.13, 0.35], [0.32, 0.24, 0.2], [Math.PI / 2, Math.PI / 4, 0]);
+    part(GEO.cone4, woodMat, [0, 0.13, -0.33], [0.28, 0.16, 0.18], [-Math.PI / 2, Math.PI / 4, 0]);
+    part(GEO.cyl6, darkWoodMat, [0, 0.46, 0.02], [0.036, 0.66, 0.036]);
     // Main triangular sail + jib sail
-    addPart(group, GEO.cone4, creamSailMat, [0, 0.49, 0.08], [0.48, 0.56, 0.055], [0.08, 0, 0]);
-    addPart(group, GEO.cone4, creamSailMat, [0, 0.38, 0.24], [0.26, 0.34, 0.04], [0.24, 0, 0]);
-    addPart(group, GEO.box, primaryMat, [0, 0.44, 0.11], [0.24, 0.08, 0.025]);
-    addPart(group, GEO.box, primaryMat, [0.09, 0.79, 0.02], [0.18, 0.065, 0.022]);
+    part(GEO.cone4, creamSailMat, [0, 0.49, 0.08], [0.48, 0.56, 0.055], [0.08, 0, 0]);
+    part(GEO.cone4, creamSailMat, [0, 0.38, 0.24], [0.26, 0.34, 0.04], [0.24, 0, 0]);
+    part(GEO.box, primaryMat, [0, 0.44, 0.11], [0.24, 0.08, 0.025], [0, 0, 0], true, false);
+    part(GEO.box, primaryMat, [0.09, 0.79, 0.02], [0.18, 0.065, 0.022]);
   } else if (type === 'battleship') {
-    addPart(
-      group,
+    part(
       GEO.ring,
       getMat(0xe8fbff, 0.25, 0.02, true, 0x38bdf8),
       [0, 0.02, 0],
       [1.24, 1.24, 1],
       [-Math.PI / 2, 0, 0],
       false,
+      false,
     );
-    addPart(group, GEO.box, darkWoodMat, [0, 0.15, 0], [0.48, 0.18, 0.74]);
-    addPart(group, GEO.box, primaryMat, [0, 0.24, -0.14], [0.4, 0.14, 0.32]);
-    addPart(group, GEO.cone4, darkWoodMat, [0, 0.15, 0.45], [0.46, 0.3, 0.26], [Math.PI / 2, Math.PI / 4, 0]);
-    addPart(group, GEO.cyl6, woodMat, [0, 0.56, 0.12], [0.045, 0.76, 0.045]);
-    addPart(group, GEO.cone4, creamSailMat, [0, 0.58, 0.18], [0.58, 0.62, 0.065], [0.08, 0, 0]);
-    addPart(group, GEO.box, primaryMat, [0, 0.52, 0.21], [0.34, 0.11, 0.028]);
-    addPart(group, GEO.cyl6, woodMat, [0, 0.48, -0.18], [0.038, 0.54, 0.038]);
-    addPart(group, GEO.cone4, secondaryMat, [0, 0.5, -0.13], [0.42, 0.44, 0.05], [0.08, 0, 0]);
-    addPart(group, GEO.box, goldMat, [0.09, 0.91, 0.12], [0.22, 0.09, 0.03]);
-    addPart(group, GEO.cyl6, darkSteelMat, [-0.27, 0.22, 0.12], [0.06, 0.16, 0.06], [0, 0, Math.PI / 2]);
-    addPart(group, GEO.cyl6, darkSteelMat, [0.27, 0.22, 0.12], [0.06, 0.16, 0.06], [0, 0, Math.PI / 2]);
+    part(GEO.box, darkWoodMat, [0, 0.15, 0], [0.48, 0.18, 0.74]);
+    part(GEO.box, primaryMat, [0, 0.24, -0.14], [0.4, 0.14, 0.32]);
+    part(GEO.cone4, darkWoodMat, [0, 0.15, 0.45], [0.46, 0.3, 0.26], [Math.PI / 2, Math.PI / 4, 0]);
+    part(GEO.cyl6, woodMat, [0, 0.56, 0.12], [0.045, 0.76, 0.045]);
+    part(GEO.cone4, creamSailMat, [0, 0.58, 0.18], [0.58, 0.62, 0.065], [0.08, 0, 0]);
+    part(GEO.box, primaryMat, [0, 0.52, 0.21], [0.34, 0.11, 0.028], [0, 0, 0], true, false);
+    part(GEO.cyl6, woodMat, [0, 0.48, -0.18], [0.038, 0.54, 0.038]);
+    part(GEO.cone4, secondaryMat, [0, 0.5, -0.13], [0.42, 0.44, 0.05], [0.08, 0, 0]);
+    part(GEO.box, goldMat, [0.09, 0.91, 0.12], [0.22, 0.09, 0.03]);
+    part(GEO.cyl6, darkSteelMat, [-0.27, 0.22, 0.12], [0.06, 0.16, 0.06], [0, 0, Math.PI / 2]);
+    part(GEO.cyl6, darkSteelMat, [0.27, 0.22, 0.12], [0.06, 0.16, 0.06], [0, 0, Math.PI / 2]);
   } else if (type === 'giant') {
     // Iconic Cover-Art Mossy Stone Colossus Giant!
     const stoneLight = getMat(0xaebbc6, 0.78, 0.06);
@@ -280,44 +351,43 @@ export function buildUnitModel(
     const slateStone = getMat(0x7e8e9c, 0.84, 0.06);
 
     // Chunky articulated legs with moss & terracotta armor facets
-    addPart(group, GEO.box, stoneLight, [-0.18, 0.24, 0], [0.25, 0.42, 0.27]);
-    addPart(group, GEO.box, stoneLight, [0.18, 0.24, 0], [0.25, 0.42, 0.27]);
-    addPart(group, GEO.box, mossMat, [-0.18, 0.34, 0.14], [0.2, 0.14, 0.045]);
-    addPart(group, GEO.box, terracottaMat, [0.18, 0.26, 0.14], [0.2, 0.15, 0.045]);
-    addPart(group, GEO.box, slateStone, [-0.18, 0.06, 0.04], [0.27, 0.1, 0.34]);
-    addPart(group, GEO.box, slateStone, [0.18, 0.06, 0.04], [0.27, 0.1, 0.34]);
+    part(GEO.box, stoneLight, [-0.18, 0.24, 0], [0.25, 0.42, 0.27]);
+    part(GEO.box, stoneLight, [0.18, 0.24, 0], [0.25, 0.42, 0.27]);
+    part(GEO.box, mossMat, [-0.18, 0.34, 0.14], [0.2, 0.14, 0.045], [0, 0, 0], true, false);
+    part(GEO.box, terracottaMat, [0.18, 0.26, 0.14], [0.2, 0.15, 0.045], [0, 0, 0], true, false);
+    part(GEO.box, slateStone, [-0.18, 0.06, 0.04], [0.27, 0.1, 0.34]);
+    part(GEO.box, slateStone, [0.18, 0.06, 0.04], [0.27, 0.1, 0.34]);
 
     // Massive faceted golem torso with stone belly plate, mossy shoulder patch & tribe sash
-    addPart(group, GEO.box, stoneLight, [0, 0.65, 0], [0.6, 0.5, 0.4]);
-    addPart(group, GEO.box, stoneWarm, [0, 0.7, 0.19], [0.36, 0.28, 0.06]);
-    addPart(group, GEO.box, terracottaMat, [0, 0.53, 0.19], [0.26, 0.14, 0.05]);
-    addPart(group, GEO.box, primaryMat, [0, 0.44, 0], [0.62, 0.1, 0.42]);
-    addPart(group, GEO.box, mossMat, [0.21, 0.8, 0.17], [0.2, 0.18, 0.09]);
+    part(GEO.box, stoneLight, [0, 0.65, 0], [0.6, 0.5, 0.4]);
+    part(GEO.box, stoneWarm, [0, 0.7, 0.19], [0.36, 0.28, 0.06], [0, 0, 0], true, false);
+    part(GEO.box, terracottaMat, [0, 0.53, 0.19], [0.26, 0.14, 0.05], [0, 0, 0], true, false);
+    part(GEO.box, primaryMat, [0, 0.44, 0], [0.62, 0.1, 0.42]);
+    part(GEO.box, mossMat, [0.21, 0.8, 0.17], [0.2, 0.18, 0.09]);
 
     // Huge mossy boulder shoulders & massive blocky arms + stone fists
-    addPart(group, GEO.box, stoneLight, [-0.44, 0.78, 0], [0.28, 0.28, 0.3]);
-    addPart(group, GEO.box, mossMat, [-0.44, 0.9, 0.02], [0.26, 0.09, 0.26]);
-    addPart(group, GEO.box, terracottaMat, [-0.46, 0.72, 0.14], [0.2, 0.14, 0.06]);
-    addPart(group, GEO.box, stoneLight, [0.44, 0.78, 0], [0.28, 0.28, 0.3]);
-    addPart(group, GEO.box, mossMat, [0.44, 0.9, 0.02], [0.26, 0.09, 0.26]);
-    addPart(group, GEO.box, terracottaMat, [0.46, 0.68, 0.1], [0.22, 0.15, 0.18]);
-    addPart(group, GEO.box, stoneWarm, [-0.47, 0.46, 0.05], [0.23, 0.36, 0.24]);
-    addPart(group, GEO.box, stoneWarm, [0.47, 0.46, 0.05], [0.23, 0.36, 0.24]);
-    addPart(group, GEO.box, slateStone, [-0.47, 0.24, 0.08], [0.24, 0.15, 0.24]);
-    addPart(group, GEO.box, slateStone, [0.47, 0.24, 0.08], [0.24, 0.15, 0.24]);
+    part(GEO.box, stoneLight, [-0.44, 0.78, 0], [0.28, 0.28, 0.3]);
+    part(GEO.box, mossMat, [-0.44, 0.9, 0.02], [0.26, 0.09, 0.26]);
+    part(GEO.box, terracottaMat, [-0.46, 0.72, 0.14], [0.2, 0.14, 0.06], [0, 0, 0], true, false);
+    part(GEO.box, stoneLight, [0.44, 0.78, 0], [0.28, 0.28, 0.3]);
+    part(GEO.box, mossMat, [0.44, 0.9, 0.02], [0.26, 0.09, 0.26]);
+    part(GEO.box, terracottaMat, [0.46, 0.68, 0.1], [0.22, 0.15, 0.18]);
+    part(GEO.box, stoneWarm, [-0.47, 0.46, 0.05], [0.23, 0.36, 0.24]);
+    part(GEO.box, stoneWarm, [0.47, 0.46, 0.05], [0.23, 0.36, 0.24]);
+    part(GEO.box, slateStone, [-0.47, 0.24, 0.08], [0.24, 0.15, 0.24]);
+    part(GEO.box, slateStone, [0.47, 0.24, 0.08], [0.24, 0.15, 0.24]);
 
     // Friendly iconic rounded-block golem head with mossy crown & carved smile
-    addPart(group, GEO.box, stoneWarm, [0, 1.07, 0.02], [0.38, 0.3, 0.32]);
-    addPart(group, GEO.box, mossMat, [-0.07, 1.23, 0.02], [0.22, 0.08, 0.26]);
-    addPart(group, GEO.box, mossMat, [0.12, 1.21, -0.04], [0.14, 0.06, 0.18]);
-    addPart(group, GEO.box, eyeMat, [-0.08, 1.1, 0.19], [0.052, 0.052, 0.022]);
-    addPart(group, GEO.box, eyeMat, [0.08, 1.1, 0.19], [0.052, 0.052, 0.022]);
-    addPart(group, GEO.box, eyeMat, [0, 1.01, 0.19], [0.16, 0.028, 0.022]);
+    part(GEO.box, stoneWarm, [0, 1.07, 0.02], [0.38, 0.3, 0.32]);
+    part(GEO.box, mossMat, [-0.07, 1.23, 0.02], [0.22, 0.08, 0.26]);
+    part(GEO.box, mossMat, [0.12, 1.21, -0.04], [0.14, 0.06, 0.18]);
+    part(GEO.box, eyeMat, [-0.08, 1.1, 0.19], [0.052, 0.052, 0.022], [0, 0, 0], false, false);
+    part(GEO.box, eyeMat, [0.08, 1.1, 0.19], [0.052, 0.052, 0.022], [0, 0, 0], false, false);
+    part(GEO.box, eyeMat, [0, 1.01, 0.19], [0.16, 0.028, 0.022], [0, 0, 0], false, false);
   }
 
   if (isVeteran) {
-    addPart(
-      group,
+    part(
       GEO.octa,
       goldMat,
       [0, type === 'giant' ? 1.44 : 0.98, 0],
@@ -1210,6 +1280,29 @@ export function buildImprovementModel(type: ImprovementType): THREE.Group {
     }
     addPart(group, GEO.cyl8, goldMat, [0, 0.74, 0], [0.32, 0.06, 0.32]);
     const crystal = addPart(group, GEO.dodeca, emeraldMat, [0, 1.0, 0], [0.26, 0.26, 0.26]);
+    crystal.name = 'landmark_crystal';
+  } else if (type === 'ruins') {
+    // Ancient Ruins Shrine: Weathered stepped mossy plinth, twin broken columns & floating arcane crystal
+    const ruinStoneMat = getMat(0x9ca3af, 0.88, 0.06);
+    const ruinDarkMat = getMat(0x64748b, 0.9, 0.08);
+    const mossMat = getMat(0x4d7c0f, 0.84, 0.03);
+    const ruinGlowMat = getMat(0xc084fc, 0.18, 0.32, true, 0x9333ea);
+
+    addPart(group, GEO.box, ruinDarkMat, [0, 0.035, 0], [0.8, 0.07, 0.8], [0, 0, 0], false);
+    addPart(group, GEO.box, ruinStoneMat, [0, 0.095, 0], [0.62, 0.06, 0.62], [0, 0, 0], false);
+    // Moss accents clinging to the weathered stone terrace
+    addPart(group, GEO.box, mossMat, [-0.24, 0.08, 0.26], [0.22, 0.04, 0.16], [0, 0.2, 0], false);
+    addPart(group, GEO.box, mossMat, [0.24, 0.08, -0.22], [0.18, 0.04, 0.2], [0, -0.15, 0], false);
+    // Tall broken pillar (left) + shorter tilted broken column (right)
+    addPart(group, GEO.cyl6, ruinStoneMat, [-0.21, 0.3, -0.16], [0.12, 0.38, 0.12]);
+    addPart(group, GEO.box, ruinDarkMat, [-0.21, 0.5, -0.16], [0.16, 0.05, 0.16]);
+    addPart(group, GEO.cyl6, ruinStoneMat, [0.21, 0.23, -0.16], [0.12, 0.24, 0.12], [0, 0, -0.12]);
+    addPart(group, GEO.cyl6, ruinStoneMat, [-0.2, 0.2, 0.18], [0.1, 0.18, 0.1], [0.14, 0, 0.08]);
+    // Fallen stone lintel fragment & golden relic ring
+    addPart(group, GEO.box, ruinDarkMat, [0.18, 0.15, 0.18], [0.22, 0.08, 0.12], [0, 0.45, 0]);
+    addPart(group, GEO.cyl8, goldMat, [0, 0.145, 0], [0.24, 0.04, 0.24]);
+    // Floating spinning violet-gold arcane crystal
+    const crystal = addPart(group, GEO.octa, ruinGlowMat, [0, 0.46, 0], [0.19, 0.27, 0.19]);
     crystal.name = 'landmark_crystal';
   }
 

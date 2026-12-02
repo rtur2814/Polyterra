@@ -55,6 +55,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     if (modalOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter') {
+        const active = document.activeElement;
+        if (
+          active &&
+          (active.tagName === 'BUTTON' ||
+            active.tagName === 'A' ||
+            active.tagName === 'INPUT')
+        ) {
+          return;
+        }
         e.preventDefault();
         onNewMatch();
       }

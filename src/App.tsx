@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { CityUpgradeModal } from './components/CityUpgradeModal';
-import { GameHUD } from './components/GameHUD';
+import {
+  BattleshipDisembarkPrompt,
+  GameHUD,
+  TurnSummaryBanner,
+} from './components/GameHUD';
 import { LandmarksModal } from './components/LandmarksModal';
 import { MatchSetupModal } from './components/MatchSetupModal';
+import { RivalsModal } from './components/RivalsModal';
 import { TechTreeModal } from './components/TechTreeModal';
 import { TitleScreen } from './components/TitleScreen';
 import {
@@ -15,6 +20,7 @@ import { runAllAITurns } from './game/ai';
 import { UNITS } from './game/data';
 import {
   attackUnit,
+  canUnitAct,
   captureSettlement,
   cloneGameState,
   computeCombatForecast,
@@ -24,6 +30,7 @@ import {
   getAttackableTargets,
   getCityAt,
   getReachableTiles,
+  getTribeIncome,
   getTribeUnits,
   getUnitAt,
   hasTutorialCompleted,
@@ -83,9 +90,20 @@ export default function App() {
   const [showSetup, setShowSetup] = useState(false);
   const [showTechTree, setShowTechTree] = useState(false);
   const [showLandmarks, setShowLandmarks] = useState(false);
+  const [showRivals, setShowRivals] = useState(false);
   const [selectedTile, setSelectedTile] = useState<number | null>(null);
   const [hoveredTile, setHoveredTile] = useState<number | null>(null);
   const [muted, setMuted] = useState(false);
+
+  // UX feedback banners, Undo snapshot, and Battleship disembark guard
+  const [turnSummary, setTurnSummary] = useState<TurnSummaryBanner | null>(null);
+  const [saveWarning, setSaveWarning] = useState<string | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<{
+    state: GameState;
+    selectedTile: number | null;
+  } | null>(null);
+  const [battleshipDisembarkPrompt, setBattleshipDisembarkPrompt] =
+    useState<BattleshipDisembarkPrompt | null>(null);
 
   // Interactive Guided Tutorial state
   const [tutorialActive, setTutorialActive] = useState(false);
@@ -198,7 +216,14 @@ export default function App() {
       const slot =
         slotOverride !== undefined ? slotOverride : activeSaveSlotRef.current;
       if (slot !== null) {
-        saveGameToSlot(slot, next);
+        const ok = saveGameToSlot(slot, next);
+        if (!ok) {
+          setSaveWarning(
+            'Browser storage is full — this turn could not be saved. Delete an unused save slot on the title screen to free space.',
+          );
+        } else {
+          setSaveWarning(null);
+        }
         setSaveSlots(listSaveSlots());
       }
       engineRef.current?.syncState(next, isNewMatch);
@@ -219,6 +244,9 @@ export default function App() {
         return;
       }
 
+      setTurnSummary(null);
+      setBattleshipDisembarkPrompt(null);
+
       const prevSel = selectedTileRef.current;
       const prevUnit = prevSel !== null ? getUnitAt(cur, prevSel) : null;
 
@@ -228,6 +256,7 @@ export default function App() {
         prevUnit.ownerId === cur.humanTribeId &&
         attackTilesRef.current.includes(tileIndex)
       ) {
+        setUndoSnapshot(null);
         const next = attackUnit(cur, prevUnit.id, tileIndex);
         soundEngine.playAttack();
         const movedAttacker = next.units[prevUnit.id];
@@ -242,8 +271,47 @@ export default function App() {
         prevUnit.ownerId === cur.humanTribeId &&
         moveTilesRef.current.includes(tileIndex)
       ) {
+        const destTile = cur.tiles[tileIndex];
+        const destIsLand =
+          destTile.terrain !== 'shallow_water' &&
+          destTile.terrain !== 'deep_water';
+
+        // Guard accidental 15-star Battleship scuttle onto land
+        if (prevUnit.type === 'battleship' && destIsLand) {
+          soundEngine.playTap();
+          setBattleshipDisembarkPrompt({
+            unitId: prevUnit.id,
+            targetTileIndex: tileIndex,
+            carriedName: UNITS[prevUnit.carriedType ?? 'warrior'].name,
+          });
+          return;
+        }
+
+        const beforeExplored = cur.tribes[cur.humanTribeId].explored.reduce(
+          (acc, v) => acc + v,
+          0,
+        );
         const next = moveUnit(cur, prevUnit.id, tileIndex);
-        soundEngine.playMove();
+        const afterExplored = next.tribes[next.humanTribeId].explored.reduce(
+          (acc, v) => acc + v,
+          0,
+        );
+        const movedUnit = next.units[prevUnit.id];
+        const revealedFog = afterExplored > beforeExplored;
+        const changedForm = movedUnit && movedUnit.type !== prevUnit.type;
+        const claimedRuins = next.lastEvents.some((ev) => ev.kind === 'ruins');
+
+        if (!revealedFog && !changedForm && !claimedRuins) {
+          setUndoSnapshot({ state: cur, selectedTile: prevSel });
+        } else {
+          setUndoSnapshot(null);
+        }
+
+        if (claimedRuins) {
+          soundEngine.playLevelUp();
+        } else {
+          soundEngine.playMove();
+        }
         setSelectedTile(tileIndex);
         markTutorialAction('movedUnit', 1);
         commitState(next);
@@ -261,7 +329,11 @@ export default function App() {
           markTutorialAction('selectedUnit', 0);
         }
         const clickedCity = getCityAt(cur, nextSel);
-        if (clickedCity && clickedCity.ownerId === cur.humanTribeId) {
+        if (
+          clickedCity &&
+          clickedCity.ownerId === cur.humanTribeId &&
+          !clickedUnit
+        ) {
           markTutorialAction('interactedCity', 3);
         }
       }
@@ -291,7 +363,7 @@ export default function App() {
     };
   }, [handleTileClick]);
 
-  // Sync 3D tile & owning-village highlights whenever selection, hover, or valid moves change
+  // Sync 3D tile, hover movement path preview & owning-village highlights
   useEffect(() => {
     engineRef.current?.setHighlights(
       selectedTile,
@@ -299,8 +371,16 @@ export default function App() {
       attackTiles,
       highlightedCityId,
       tetherFromTile,
+      hoveredTile,
     );
-  }, [selectedTile, moveTiles, attackTiles, highlightedCityId, tetherFromTile]);
+  }, [
+    selectedTile,
+    moveTiles,
+    attackTiles,
+    highlightedCityId,
+    tetherFromTile,
+    hoveredTile,
+  ]);
 
   // Match Start, Save Slot Load/Delete, Return to Title, & Tutorial Start
   const handleOpenSetup = useCallback((targetSlot?: SaveSlotIndex) => {
@@ -317,8 +397,12 @@ export default function App() {
       setShowSetup(false);
       setShowTechTree(false);
       setShowLandmarks(false);
+      setShowRivals(false);
       setTutorialActive(false);
       setSelectedTile(null);
+      setUndoSnapshot(null);
+      setTurnSummary(null);
+      setBattleshipDisembarkPrompt(null);
       commitState(fresh, true, targetSlot);
     },
     [commitState],
@@ -334,8 +418,12 @@ export default function App() {
       setShowSetup(false);
       setShowTechTree(false);
       setShowLandmarks(false);
+      setShowRivals(false);
       setTutorialActive(false);
       setSelectedTile(null);
+      setUndoSnapshot(null);
+      setTurnSummary(null);
+      setBattleshipDisembarkPrompt(null);
       commitState(loaded, true, slot);
     },
     [commitState],
@@ -344,6 +432,7 @@ export default function App() {
   const handleDeleteSlot = useCallback((slot: SaveSlotIndex) => {
     deleteSaveSlot(slot);
     setSaveSlots(listSaveSlots());
+    setSaveWarning(null);
     soundEngine.playTap();
   }, []);
 
@@ -355,7 +444,11 @@ export default function App() {
     setShowSetup(false);
     setShowTechTree(false);
     setShowLandmarks(false);
+    setShowRivals(false);
     setSelectedTile(null);
+    setUndoSnapshot(null);
+    setTurnSummary(null);
+    setBattleshipDisembarkPrompt(null);
     setTutorialProgress(EMPTY_TUTORIAL_PROGRESS);
     setTutorialStep(0);
     setTutorialActive(true);
@@ -366,6 +459,19 @@ export default function App() {
     setTutorialActive(false);
     markTutorialCompleted();
     setTutorialCompleted(true);
+    // Preserve tutorial match in an empty save slot if one is available when continuing
+    const cur = stateRef.current;
+    if (cur && activeSaveSlotRef.current === null) {
+      const slots = listSaveSlots();
+      const emptyIdx = slots.findIndex((s) => s === null);
+      if (emptyIdx !== -1) {
+        const slot = emptyIdx as SaveSlotIndex;
+        setActiveSaveSlot(slot);
+        activeSaveSlotRef.current = slot;
+        saveGameToSlot(slot, cur);
+        setSaveSlots(listSaveSlots());
+      }
+    }
     soundEngine.playTap();
   }, []);
 
@@ -374,9 +480,14 @@ export default function App() {
     setShowSetup(false);
     setShowTechTree(false);
     setShowLandmarks(false);
+    setShowRivals(false);
     setTutorialActive(false);
     setSelectedTile(null);
     setHoveredTile(null);
+    setUndoSnapshot(null);
+    setTurnSummary(null);
+    setSaveWarning(null);
+    setBattleshipDisembarkPrompt(null);
     setGameState(null);
     setSaveSlots(listSaveSlots());
     engineRef.current?.setTitleMode(true);
@@ -401,9 +512,15 @@ export default function App() {
         actionId,
       );
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
+        setBattleshipDisembarkPrompt(null);
         if (next.pendingUpgrades.length > gameState.pendingUpgrades.length) {
           soundEngine.playLevelUp();
-        } else if (actionId.startsWith('build_')) {
+        } else if (
+          actionId.startsWith('build_') ||
+          actionId === 'plant_forest'
+        ) {
           soundEngine.playBuild();
         } else {
           soundEngine.playHarvest();
@@ -420,6 +537,9 @@ export default function App() {
       if (!gameState) return;
       const next = trainUnit(gameState, cityId, unitType);
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
+        setBattleshipDisembarkPrompt(null);
         soundEngine.playBuild();
         markTutorialAction('interactedCity', 3);
         commitState(next);
@@ -433,6 +553,9 @@ export default function App() {
       if (!gameState) return;
       const next = captureSettlement(gameState, unitId);
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
+        setBattleshipDisembarkPrompt(null);
         if (next.winnerTribeId === next.humanTribeId) {
           soundEngine.playVictory();
         } else {
@@ -449,6 +572,9 @@ export default function App() {
       if (!gameState) return;
       const next = healUnit(gameState, unitId);
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
+        setBattleshipDisembarkPrompt(null);
         soundEngine.playHarvest();
         commitState(next);
       }
@@ -461,6 +587,9 @@ export default function App() {
       if (!gameState) return;
       const next = upgradeBoatToBattleship(gameState, unitId);
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
+        setBattleshipDisembarkPrompt(null);
         soundEngine.playLevelUp();
         commitState(next);
       }
@@ -473,6 +602,9 @@ export default function App() {
       if (!gameState) return;
       const next = disbandUnit(gameState, unitId);
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
+        setBattleshipDisembarkPrompt(null);
         soundEngine.playTap();
         setSelectedTile(null);
         commitState(next);
@@ -480,6 +612,27 @@ export default function App() {
     },
     [gameState, commitState],
   );
+
+  const handleUndoMove = useCallback(() => {
+    if (!undoSnapshot) return;
+    soundEngine.playTap();
+    const { state: prevState, selectedTile: prevSel } = undoSnapshot;
+    setUndoSnapshot(null);
+    setBattleshipDisembarkPrompt(null);
+    setSelectedTile(prevSel);
+    commitState(prevState);
+  }, [undoSnapshot, commitState]);
+
+  const handleConfirmBattleshipDisembark = useCallback(() => {
+    if (!gameState || !battleshipDisembarkPrompt) return;
+    const { unitId, targetTileIndex } = battleshipDisembarkPrompt;
+    setBattleshipDisembarkPrompt(null);
+    setUndoSnapshot(null);
+    const next = moveUnit(gameState, unitId, targetTileIndex);
+    soundEngine.playMove();
+    setSelectedTile(targetTileIndex);
+    commitState(next);
+  }, [gameState, battleshipDisembarkPrompt, commitState]);
 
   const handleOpenTechTree = useCallback(() => {
     setShowTechTree(true);
@@ -491,6 +644,8 @@ export default function App() {
       if (!gameState) return;
       const next = researchTech(gameState, gameState.humanTribeId, techId);
       if (next !== gameState) {
+        setUndoSnapshot(null);
+        setTurnSummary(null);
         soundEngine.playTechUnlock();
         markTutorialAction('openedTechTree', 4);
         commitState(next);
@@ -503,6 +658,7 @@ export default function App() {
     (reward: CityUpgradeRewardId) => {
       if (!gameState) return;
       const next = resolveCityUpgrade(gameState, reward);
+      setUndoSnapshot(null);
       if (reward === 'giant') {
         soundEngine.playGiant();
       } else {
@@ -524,10 +680,61 @@ export default function App() {
       return;
     }
     soundEngine.playEndTurn();
+    setUndoSnapshot(null);
+    setBattleshipDisembarkPrompt(null);
     const next = runAllAITurns(gameState);
     setSelectedTile(null);
     markTutorialAction('endedTurn', 5);
+
+    // Build concise turn summary & pan to visible enemy action if any occurred
+    const explored = next.tribes[next.humanTribeId]?.explored;
+    const isExploredTile = (x: number, y: number) =>
+      explored ? explored[y * next.size + x] === 1 : false;
+
+    const visibleCaptures = next.lastEvents.filter(
+      (ev) => ev.kind === 'capture' && isExploredTile(ev.toX, ev.toY),
+    );
+    const visibleAttacks = next.lastEvents.filter(
+      (ev) => ev.kind === 'attack' && isExploredTile(ev.toX, ev.toY),
+    );
+
+    const priorityEvent = visibleCaptures[0] ?? visibleAttacks[0] ?? null;
+    let headline = 'Quiet turn across explored lands';
+    if (visibleCaptures.length > 0) {
+      const capCity = Object.values(next.cities).find(
+        (c) => c.x === visibleCaptures[0].toX && c.y === visibleCaptures[0].toY,
+      );
+      headline = capCity
+        ? `${capCity.name} changed hands`
+        : `${visibleCaptures.length} settlement captured`;
+    } else if (visibleAttacks.length > 0) {
+      headline = `${visibleAttacks.length} rival skirmish${
+        visibleAttacks.length > 1 ? 'es' : ''
+      } spotted`;
+    }
+
+    if (!next.winnerTribeId && !next.defeatState) {
+      setTurnSummary({
+        id: next.turn,
+        turn: next.turn,
+        income: getTribeIncome(next, next.humanTribeId),
+        headline,
+        focusCoords: priorityEvent
+          ? { x: priorityEvent.toX, y: priorityEvent.toY }
+          : undefined,
+      });
+    } else {
+      setTurnSummary(null);
+      if (next.winnerTribeId === next.humanTribeId) {
+        soundEngine.playVictory();
+      }
+    }
+
     commitState(next);
+
+    if (priorityEvent && !next.winnerTribeId && !next.defeatState) {
+      engineRef.current?.focusTile(priorityEvent.toX, priorityEvent.toY);
+    }
   }, [gameState, commitState, markTutorialAction]);
 
   const handleContinueEndless = useCallback(() => {
@@ -535,6 +742,7 @@ export default function App() {
     const next = cloneGameState(gameState);
     next.endlessContinued = true;
     next.winnerTribeId = null;
+    next.defeatState = false;
     next.gameMode = 'endless';
     soundEngine.playTap();
     commitState(next);
@@ -563,25 +771,44 @@ export default function App() {
     if (target) {
       engineRef.current?.focusTile(target.x, target.y);
       setSelectedTile(target.tileIndex);
-      if (target.ownerId === gameState.humanTribeId) {
-        markTutorialAction('interactedCity', 3);
-      }
     }
-  }, [gameState, markTutorialAction]);
+  }, [gameState]);
 
   const handleCycleReadyUnit = useCallback(() => {
     if (!gameState) return;
-    const ready = getTribeUnits(gameState, gameState.humanTribeId).filter(
-      (u) => !u.hasMoved || (!u.hasAttacked && UNITS[u.type].dash),
+    const ready = getTribeUnits(gameState, gameState.humanTribeId).filter((u) =>
+      canUnitAct(gameState, u),
     );
     if (ready.length === 0) return;
     const curIdx = ready.findIndex((u) => u.tileIndex === selectedTile);
     const nextUnit = ready[(curIdx + 1) % ready.length];
     engineRef.current?.focusTile(nextUnit.x, nextUnit.y);
     setSelectedTile(nextUnit.tileIndex);
-    markTutorialAction('selectedUnit', 0);
     soundEngine.playTap();
-  }, [gameState, selectedTile, markTutorialAction]);
+  }, [gameState, selectedTile]);
+
+  const handleTutorialFocusUnit = useCallback(() => {
+    if (!gameState) return;
+    const units = getTribeUnits(gameState, gameState.humanTribeId);
+    const target = units.find((u) => canUnitAct(gameState, u)) ?? units[0];
+    if (!target) return;
+    engineRef.current?.focusTile(target.x, target.y);
+    // Only pre-select after Step 1 so the player practices clicking their warrior first
+    if (tutorialProgress.selectedUnit) {
+      setSelectedTile(target.tileIndex);
+    }
+    soundEngine.playTap();
+  }, [gameState, tutorialProgress.selectedUnit]);
+
+  const handleTutorialFocusCapital = useCallback(() => {
+    if (!gameState) return;
+    const capId = gameState.tribes[gameState.humanTribeId]?.capitalCityId;
+    const cap = capId ? gameState.cities[capId] : null;
+    if (!cap) return;
+    engineRef.current?.focusTile(cap.x, cap.y);
+    setSelectedTile(cap.tileIndex);
+    soundEngine.playTap();
+  }, [gameState]);
 
   const handleFocusTutorialFruit = useCallback(() => {
     if (!gameState) return;
@@ -609,20 +836,63 @@ export default function App() {
     }
   }, [gameState]);
 
+  const handleJumpToLandmarkTile = useCallback(() => {
+    if (!gameState) return;
+    const ownedCityIds = new Set(
+      Object.values(gameState.cities)
+        .filter((c) => c.ownerId === gameState.humanTribeId)
+        .map((c) => c.id),
+    );
+    const validField =
+      gameState.tiles.find(
+        (t) =>
+          t.ownerCityId &&
+          ownedCityIds.has(t.ownerCityId) &&
+          t.terrain === 'field' &&
+          t.improvement === 'none' &&
+          t.resource === 'none' &&
+          !getUnitAt(gameState, t.index),
+      ) ??
+      gameState.tiles.find(
+        (t) =>
+          t.ownerCityId &&
+          ownedCityIds.has(t.ownerCityId) &&
+          t.terrain === 'field' &&
+          t.improvement === 'none' &&
+          t.resource === 'none',
+      );
+    setShowLandmarks(false);
+    if (validField) {
+      engineRef.current?.focusTile(validField.x, validField.y);
+      setSelectedTile(validField.index);
+      soundEngine.playTap();
+    }
+  }, [gameState]);
+
   // Keyboard shortcuts during active gameplay
   useEffect(() => {
     if (!gameState) return;
     const onKey = (e: KeyboardEvent) => {
       if (
+        gameState.winnerTribeId ||
+        gameState.defeatState ||
+        gameState.pendingUpgrades.length > 0
+      ) {
+        return;
+      }
+      if (
         showSetup ||
         showTechTree ||
         showLandmarks ||
-        gameState.pendingUpgrades.length > 0
+        showRivals ||
+        battleshipDisembarkPrompt
       ) {
         if (e.key === 'Escape') {
           setShowSetup(false);
           setShowTechTree(false);
           setShowLandmarks(false);
+          setShowRivals(false);
+          setBattleshipDisembarkPrompt(null);
         }
         return;
       }
@@ -632,6 +902,9 @@ export default function App() {
       } else if (e.code === 'Tab') {
         e.preventDefault();
         handleCycleReadyUnit();
+      } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ' && undoSnapshot) {
+        e.preventDefault();
+        handleUndoMove();
       } else if (e.code === 'KeyT') {
         handleOpenTechTree();
       } else if (e.code === 'KeyL') {
@@ -649,8 +922,12 @@ export default function App() {
     showSetup,
     showTechTree,
     showLandmarks,
+    showRivals,
+    battleshipDisembarkPrompt,
+    undoSnapshot,
     handleEndTurn,
     handleCycleReadyUnit,
+    handleUndoMove,
     handleCenterCapital,
     handleOpenTechTree,
   ]);
@@ -689,10 +966,16 @@ export default function App() {
         <GameHUD
           state={gameState}
           selectedTileIndex={selectedTile}
+          hoveredTileIndex={hoveredTile}
+          moveTiles={moveTiles}
           highlightedCityId={highlightedCityId}
           activeSaveSlot={activeSaveSlot}
           tutorialActive={tutorialActive}
           combatForecast={combatForecast}
+          turnSummary={turnSummary}
+          saveWarning={saveWarning}
+          canUndoMove={undoSnapshot !== null}
+          battleshipDisembarkPrompt={battleshipDisembarkPrompt}
           cityBadges={cityBadges}
           unitBadges={unitBadges}
           floatTexts={floatTexts}
@@ -700,11 +983,19 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onOpenTechTree={handleOpenTechTree}
           onOpenLandmarks={() => setShowLandmarks(true)}
+          onOpenRivals={() => setShowRivals(true)}
           onOpenMenu={() => handleOpenSetup()}
           onReturnToTitle={handleReturnToTitle}
           onToggleTutorial={() => setTutorialActive((v) => !v)}
           onFocusCity={handleFocusCity}
           onEndTurn={handleEndTurn}
+          onUndoMove={handleUndoMove}
+          onDismissTurnSummary={() => setTurnSummary(null)}
+          onDismissSaveWarning={() => setSaveWarning(null)}
+          onConfirmBattleshipDisembark={handleConfirmBattleshipDisembark}
+          onCancelBattleshipDisembark={() =>
+            setBattleshipDisembarkPrompt(null)
+          }
           onCenterCapital={handleCenterCapital}
           onJumpToTile={(x, y) => engineRef.current?.focusTile(x, y)}
           onZoomIn={() => engineRef.current?.adjustZoom(1.22)}
@@ -716,6 +1007,7 @@ export default function App() {
           onUpgradeBattleship={handleUpgradeBattleship}
           onDisbandUnit={handleDisbandUnit}
           onCycleReadyUnit={handleCycleReadyUnit}
+          onInspectCityTab={() => markTutorialAction('interactedCity', 3)}
         />
       )}
 
@@ -724,14 +1016,15 @@ export default function App() {
         tutorialActive &&
         !showTechTree &&
         !showLandmarks &&
+        !showRivals &&
         !showSetup && (
         <TutorialOverlay
           step={tutorialStep}
           progress={tutorialProgress}
           onStepChange={setTutorialStep}
-          onFocusUnit={handleCycleReadyUnit}
+          onFocusUnit={handleTutorialFocusUnit}
           onFocusFruit={handleFocusTutorialFruit}
-          onFocusCapital={handleCenterCapital}
+          onFocusCapital={handleTutorialFocusCapital}
           onOpenTechTree={handleOpenTechTree}
           onFinishTutorial={handleFinishTutorial}
           onStartNewMatch={() => {
@@ -754,6 +1047,18 @@ export default function App() {
         <LandmarksModal
           state={gameState}
           onClose={() => setShowLandmarks(false)}
+          onJumpToValidTile={handleJumpToLandmarkTile}
+        />
+      )}
+
+      {gameState && showRivals && (
+        <RivalsModal
+          state={gameState}
+          onClose={() => setShowRivals(false)}
+          onFocusTile={(x, y) => {
+            setShowRivals(false);
+            engineRef.current?.focusTile(x, y);
+          }}
         />
       )}
 

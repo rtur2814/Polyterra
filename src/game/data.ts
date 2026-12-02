@@ -15,13 +15,14 @@ export const MAP_SIZE_PRESETS: {
   label: string;
   tilesLabel: string;
   recommendedAI: number;
+  maxAI: number;
 }[] = [
-  { size: 11, label: 'Tiny', tilesLabel: '11×11 · 121 tiles', recommendedAI: 1 },
-  { size: 14, label: 'Small', tilesLabel: '14×14 · 196 tiles', recommendedAI: 2 },
-  { size: 18, label: 'Normal', tilesLabel: '18×18 · 324 tiles', recommendedAI: 3 },
-  { size: 30, label: 'Large', tilesLabel: '30×30 · 900 tiles', recommendedAI: 4 },
-  { size: 50, label: 'Huge', tilesLabel: '50×50 · 2,500 tiles', recommendedAI: 5 },
-  { size: 90, label: 'Massive', tilesLabel: '90×90 · 8,100 tiles', recommendedAI: 5 },
+  { size: 11, label: 'Tiny', tilesLabel: '11×11 · 121 tiles', recommendedAI: 1, maxAI: 2 },
+  { size: 14, label: 'Small', tilesLabel: '14×14 · 196 tiles', recommendedAI: 2, maxAI: 3 },
+  { size: 18, label: 'Normal', tilesLabel: '18×18 · 324 tiles', recommendedAI: 3, maxAI: 4 },
+  { size: 30, label: 'Large', tilesLabel: '30×30 · 900 tiles', recommendedAI: 4, maxAI: 5 },
+  { size: 50, label: 'Huge', tilesLabel: '50×50 · 2,500 tiles', recommendedAI: 5, maxAI: 5 },
+  { size: 90, label: 'Massive', tilesLabel: '90×90 · 8,100 tiles', recommendedAI: 5, maxAI: 5 },
 ];
 
 export const TRIBES: Record<TribeId, TribeDefinition> = {
@@ -29,6 +30,8 @@ export const TRIBES: Record<TribeId, TribeDefinition> = {
     id: 'solari',
     name: 'Solari',
     tagline: 'Sunlit meadows, timber pavilions, and broadleaf groves',
+    passiveName: 'Golden Harvest',
+    passiveDesc: 'Farms earn +1★/turn.',
     startingTech: 'organization',
     accentHex: '#2563EB',
     accentDarkHex: '#1D4ED8',
@@ -44,6 +47,8 @@ export const TRIBES: Record<TribeId, TribeDefinition> = {
     id: 'nordmark',
     name: 'Nordmark',
     tagline: 'Snow-blanketed alpine peaks and timber lodges',
+    passiveName: 'Frostborn',
+    passiveDesc: '+15% defense in Forests.',
     startingTech: 'hunting',
     accentHex: '#059669',
     accentDarkHex: '#047857',
@@ -59,6 +64,8 @@ export const TRIBES: Record<TribeId, TribeDefinition> = {
     id: 'aurelian',
     name: 'Aurelian',
     tagline: 'Golden canyon dunes, oasis palms, and domed palaces',
+    passiveName: 'Desert Lancers',
+    passiveDesc: 'Riders & Knights cost -1★.',
     startingTech: 'riding',
     accentHex: '#D97706',
     accentDarkHex: '#B45309',
@@ -74,6 +81,8 @@ export const TRIBES: Record<TribeId, TribeDefinition> = {
     id: 'kuroshima',
     name: 'Kuroshima',
     tagline: 'Sakura blossom shrines, torii gates, and pagodas',
+    passiveName: 'Peak Watch',
+    passiveDesc: '+1 range on Mountains & wide scout vision.',
     startingTech: 'climbing',
     accentHex: '#DC2626',
     accentDarkHex: '#B91C1C',
@@ -89,6 +98,8 @@ export const TRIBES: Record<TribeId, TribeDefinition> = {
     id: 'thalassa',
     name: 'Thalassa',
     tagline: 'Emerald temple groves and radiant coastal portals',
+    passiveName: 'Sea Kings',
+    passiveDesc: 'Ports cost 5★ & Ships get +1 move.',
     startingTech: 'fishing',
     accentHex: '#0284C7',
     accentDarkHex: '#0369A1',
@@ -104,6 +115,8 @@ export const TRIBES: Record<TribeId, TribeDefinition> = {
     id: 'ferro',
     name: 'Ferro',
     tagline: 'Dark basalt highlands, ironwood crags, and glowing forges',
+    passiveName: 'Iron Guild',
+    passiveDesc: 'Forges earn +2★/turn & Swordsmen start with 17 HP.',
     startingTech: 'mining',
     accentHex: '#7C3AED',
     accentDarkHex: '#6D28D9',
@@ -299,8 +312,8 @@ export const TECHS: Record<TechId, TechDefinition> = {
     branch: 5,
     tier: 3,
     prereq: 'smithery',
-    summary: 'Expand every city’s army capacity by +1 unit.',
-    unlocks: ['+1 Unit Cap in All Cities', 'Clear Forest (+2★)'],
+    summary: 'Expand army capacity and terraform fields into forests.',
+    unlocks: ['+1 Unit Cap in All Cities', 'Plant Forest (5★)'],
   },
 };
 

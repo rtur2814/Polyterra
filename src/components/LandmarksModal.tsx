@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Lock, Sparkles, Trophy, X } from 'lucide-react';
+import { CheckCircle2, Crosshair, Lock, Sparkles, Trophy, X } from 'lucide-react';
 import { getLandmarkStatuses } from '../game/engine';
 import { GameState } from '../game/types';
 import { LandmarkIcon } from './GameIcons';
@@ -7,11 +7,13 @@ import { LandmarkIcon } from './GameIcons';
 interface LandmarksModalProps {
   state: GameState;
   onClose: () => void;
+  onJumpToValidTile?: () => void;
 }
 
 export const LandmarksModal: React.FC<LandmarksModalProps> = ({
   state,
   onClose,
+  onJumpToValidTile,
 }) => {
   const statuses = getLandmarkStatuses(state, state.humanTribeId);
   const builtCount = statuses.filter((s) => s.built).length;
@@ -126,10 +128,22 @@ export const LandmarksModal: React.FC<LandmarksModalProps> = ({
                         Built
                       </span>
                     ) : isReady ? (
-                      <span className="flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Ready to Place
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950">
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Ready
+                        </span>
+                        {onJumpToValidTile && (
+                          <button
+                            type="button"
+                            onClick={onJumpToValidTile}
+                            className="flex items-center gap-1 rounded-lg border-b-2 border-emerald-700 bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-white shadow-xs transition-transform hover:bg-emerald-400 active:translate-y-[1px]"
+                          >
+                            <Crosshair className="h-3 w-3" />
+                            Jump to Tile
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <span className="flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-500">
                         <Lock className="h-3 w-3" />

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { TRIBES, UNITS } from '../game/data';
+import { TRIBES } from '../game/data';
+import { canUnitAct } from '../game/engine';
 import { GameState, TribeId, VisualEvent } from '../game/types';
 import {
   buildCityModel,
@@ -26,6 +27,7 @@ export interface ProjectedCityBadge {
 
 export interface ProjectedUnitBadge {
   unitId: string;
+  tileIndex: number;
   hp: number;
   maxHp: number;
   isVeteran: boolean;
@@ -158,6 +160,12 @@ export class DioramaEngine {
   private improvementMeshes = new Map<number, THREE.Group>();
   private windmillBlades: THREE.Object3D[] = [];
   private landmarkCrystals: THREE.Object3D[] = [];
+  private navalUnitEntries: {
+    unitId: string;
+    mesh: THREE.Group;
+    baseY: number;
+    phase: number;
+  }[] = [];
 
   // Highlight instanced overlays
   private moveHighlightMesh: THREE.InstancedMesh;
@@ -169,6 +177,7 @@ export class DioramaEngine {
   private ownerCityDiamond: THREE.Mesh;
   private cityTerritoryMesh: THREE.InstancedMesh;
   private cityTetherDots: THREE.InstancedMesh;
+  private hoverPathDots: THREE.InstancedMesh;
   private highlightedCityId: string | null = null;
 
   // Camera state (locked isometric view with damped pan & zoom)
@@ -437,6 +446,16 @@ export class DioramaEngine {
     this.cityTetherDots.count = 0;
     this.cityTetherDots.frustumCulled = false;
     this.highlightGroup.add(this.cityTetherDots);
+
+    const pathDotMat = new THREE.MeshBasicMaterial({
+      color: 0x2dd4bf,
+      transparent: true,
+      opacity: 0.94,
+    });
+    this.hoverPathDots = new THREE.InstancedMesh(dotGeo, pathDotMat, 14);
+    this.hoverPathDots.count = 0;
+    this.hoverPathDots.frustumCulled = false;
+    this.highlightGroup.add(this.hoverPathDots);
 
     this.buildAmbientSkyClouds();
     this.buildTitleDiorama();
@@ -759,6 +778,14 @@ export class DioramaEngine {
     this.dynamicGroup.visible = !active;
     this.highlightGroup.visible = !active;
     if (active) {
+      for (const p of this.projectiles) {
+        this.fxGroup.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+      }
+      this.projectiles = [];
+      this.unitAnims = [];
+      this.floatLabels = [];
       this.panTarget.set(0, 0, 0);
       this.panCurrent.set(0, 0, 0);
       this.zoomTarget = 1.15;
@@ -800,6 +827,7 @@ export class DioramaEngine {
     attackTiles: number[],
     highlightedCityId: string | null = null,
     tetherFromTile: number | null = null,
+    hoveredTile: number | null = null,
   ): void {
     this.highlightedCityId = highlightedCityId;
 
@@ -913,6 +941,49 @@ export class DioramaEngine {
         this.moveHighlightMesh.setMatrixAt(i, _mat4);
       }
       this.moveHighlightMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 3D Hover Movement Path Preview (graceful glowing teal stepping-stone arc from selected unit to hovered destination)
+    if (
+      this.state &&
+      selectedTile !== null &&
+      hoveredTile !== null &&
+      hoveredTile !== selectedTile &&
+      moveTiles.includes(hoveredTile)
+    ) {
+      const fromT = this.state.tiles[selectedTile];
+      const toT = this.state.tiles[hoveredTile];
+      if (fromT && toT) {
+        const half = (this.worldSize - 1) / 2;
+        const sx = fromT.x - half;
+        const sz = fromT.y - half;
+        const ex = toT.x - half;
+        const ez = toT.y - half;
+        const sy = this.tileSurfaceY(fromT.terrain) + 0.16;
+        const ey = this.tileSurfaceY(toT.terrain) + 0.16;
+        const dist = Math.hypot(ex - sx, ez - sz);
+        const dotCount = Math.min(12, Math.max(5, Math.round(dist * 3.5)));
+        const arcH = Math.min(0.75, 0.24 + dist * 0.14);
+        for (let i = 0; i < dotCount; i++) {
+          const u = (i + 1) / (dotCount + 1);
+          const lx = THREE.MathUtils.lerp(sx, ex, u);
+          const lz = THREE.MathUtils.lerp(sz, ez, u);
+          const ly =
+            THREE.MathUtils.lerp(sy, ey, u) + Math.sin(u * Math.PI) * arcH;
+          const sc = 0.72 + Math.sin(u * Math.PI) * 0.42;
+          _pos.set(lx, ly, lz);
+          _quat.identity();
+          _scale.setScalar(sc);
+          _mat4.compose(_pos, _quat, _scale);
+          this.hoverPathDots.setMatrixAt(i, _mat4);
+        }
+        this.hoverPathDots.count = dotCount;
+        this.hoverPathDots.instanceMatrix.needsUpdate = true;
+      } else {
+        this.hoverPathDots.count = 0;
+      }
+    } else {
+      this.hoverPathDots.count = 0;
     }
 
     const aCount = Math.min(attackTiles.length, 64);
@@ -2028,6 +2099,7 @@ export class DioramaEngine {
     this.improvementMeshes.clear();
     this.windmillBlades = [];
     this.landmarkCrystals = [];
+    this.navalUnitEntries = [];
 
     const explored = state.tribes[state.humanTribeId].explored;
     const half = (state.size - 1) / 2;
@@ -2090,12 +2162,18 @@ export class DioramaEngine {
         unit.ownerId === state.humanTribeId ? Math.PI * 0.25 : -Math.PI * 0.75;
       const baseScale = unit.type === 'giant' ? 0.8 : 0.74;
       const isExhausted =
-        unit.ownerId === state.humanTribeId &&
-        unit.hasMoved &&
-        unit.hasAttacked;
+        unit.ownerId === state.humanTribeId && !canUnitAct(state, unit);
       um.scale.setScalar(isExhausted ? baseScale * 0.92 : baseScale);
       this.dynamicGroup.add(um);
       this.unitMeshes.set(unit.id, um);
+      if (unit.type === 'boat' || unit.type === 'battleship') {
+        this.navalUnitEntries.push({
+          unitId: unit.id,
+          mesh: um,
+          baseY: yBase,
+          phase: (unit.tileIndex * 1.37) % (Math.PI * 2),
+        });
+      }
     }
   }
 
@@ -2502,6 +2580,12 @@ export class DioramaEngine {
     }
     for (const crystal of this.landmarkCrystals) {
       crystal.rotation.y += dt * 1.35;
+      if (crystal.userData.baseY === undefined) {
+        crystal.userData.baseY = crystal.position.y;
+      }
+      crystal.position.y =
+        (crystal.userData.baseY as number) +
+        Math.sin(elapsed * 2.6 + crystal.id * 0.7) * 0.045;
     }
 
     if (this.ownerCityBeacon.visible && this.highlightedCityId) {
@@ -2509,6 +2593,23 @@ export class DioramaEngine {
       this.ownerCityHalo.scale.set(pulse, 1, pulse);
       this.ownerCityDiamond.position.y = 1.85 + Math.sin(elapsed * 3.8) * 0.14;
       this.ownerCityDiamond.rotation.y = elapsed * 2.1;
+    }
+
+    // Gentle boat & battleship water bobbing (skip any ship mid-movement lerp)
+    if (this.navalUnitEntries.length > 0) {
+      for (const nav of this.navalUnitEntries) {
+        let moving = false;
+        for (let k = 0; k < this.unitAnims.length; k++) {
+          if (this.unitAnims[k].unitId === nav.unitId) {
+            moving = true;
+            break;
+          }
+        }
+        if (moving) continue;
+        nav.mesh.position.y =
+          nav.baseY + Math.sin(elapsed * 2.2 + nav.phase) * 0.045;
+        nav.mesh.rotation.z = Math.sin(elapsed * 1.65 + nav.phase) * 0.055;
+      }
     }
 
     for (let i = this.unitAnims.length - 1; i >= 0; i--) {
@@ -2578,7 +2679,7 @@ export class DioramaEngine {
     const cities: ProjectedCityBadge[] = [];
     for (const c of Object.values(state.cities)) {
       if (!explored[c.tileIndex]) continue;
-      const p = this.projectWorldPoint(c.x - half, 0.5, c.y - half + 0.44, w, h);
+      const p = this.projectWorldPoint(c.x - half, 0.45, c.y - half + 0.56, w, h);
       if (!p.onScreen) continue;
       const tribeDef = TRIBES[state.tribes[c.ownerId].tribeId];
       cities.push({
@@ -2602,7 +2703,7 @@ export class DioramaEngine {
       if (!explored[u.tileIndex]) continue;
       const tile = state.tiles[u.tileIndex];
       const { ox, oz, yBase } = this.getUnitTileOffset(tile);
-      const headHeight = u.type === 'giant' ? 1.06 : 0.62;
+      const headHeight = u.type === 'giant' ? 1.14 : 0.72;
       const p = this.projectWorldPoint(
         u.x - half + ox,
         yBase + headHeight,
@@ -2611,13 +2712,19 @@ export class DioramaEngine {
         h,
       );
       if (!p.onScreen) continue;
+      // Nudge unit HP chip upward if it would collide with a city nameplate behind it
+      let sy = p.sy;
+      for (const cb of cities) {
+        if (Math.abs(p.sx - cb.screenX) < 56 && sy > cb.screenY - 8 && sy < cb.screenY + 34) {
+          sy = cb.screenY - 12;
+        }
+      }
       const tribeDef = TRIBES[state.tribes[u.ownerId].tribeId];
-      const def = UNITS[u.type];
       const canAct =
-        u.ownerId === state.humanTribeId &&
-        (!u.hasMoved || (!u.hasAttacked && def.dash));
+        u.ownerId === state.humanTribeId && canUnitAct(state, u);
       units.push({
         unitId: u.id,
+        tileIndex: u.tileIndex,
         hp: u.hp,
         maxHp: u.maxHp,
         isVeteran: u.isVeteran,
@@ -2625,7 +2732,7 @@ export class DioramaEngine {
         accentHex: tribeDef.accentHex,
         ownerId: u.ownerId,
         screenX: p.sx,
-        screenY: p.sy,
+        screenY: sy,
         visible: true,
       });
     }
@@ -2665,6 +2772,7 @@ export class DioramaEngine {
     (this.cityTerritoryMesh.material as THREE.Material).dispose();
     this.cityTetherDots.geometry.dispose();
     (this.cityTetherDots.material as THREE.Material).dispose();
+    (this.hoverPathDots.material as THREE.Material).dispose();
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();
       this.envRenderTarget = null;
