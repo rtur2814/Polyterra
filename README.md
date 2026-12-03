@@ -1,4 +1,10 @@
+<html>
 <header>Please feel free to try out my game: Polyterra!</header>
-https://play-polyterra.ai.studio
-<img width="1376" height="768" alt="media_1796161571602_e7c180c4" src="https://github.com/user-attachments/assets/d94ad696-ac9d-426d-8cef-c4654f8a215a" />
+  <body> 
+    <p>https://play-polyterra.ai.studio</p>
+  </body>
+  
+<img width="512" height="512" alt="icon" src="https://github.com/user-attachments/assets/4b653c69-39e1-4a32-bc94-062386089782" />
+
 I created this game for my Google AI Professional Certificate project.
+</html>
